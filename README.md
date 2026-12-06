@@ -28,3 +28,4 @@ Sincronizador de carpetas local, tipo Dropbox/Drive, en tiempo real.
 
 ## Estado actual
 Paso 0 completado: entorno preparado.
+Paso 1 y 2 completados: escaneo, comparación y copia segura unidireccional por línea de comandos.
