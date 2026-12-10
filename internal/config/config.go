@@ -1,0 +1,222 @@
+// Package config define el fichero de configuración de syncer: qué pares
+// origen -> destino se sincronizan y con qué opciones.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"syncer/internal/ignore"
+	"syncer/internal/mirror"
+)
+
+const (
+	CurrentVersion    = 1
+	DefaultDebounceMs = 500
+	minDebounceMs     = 50
+	maxDebounceMs     = 60000
+)
+
+// DefaultIgnore son los patrones que se aplican por defecto: ficheros de
+// bloqueo de Office, temporales y basura típica de los sistemas operativos.
+var DefaultIgnore = []string{"~$*", "*.tmp", "Thumbs.db", "desktop.ini", ".DS_Store"}
+
+// Config es el contenido completo del fichero de configuración.
+type Config struct {
+	Version    int      `json:"version"`
+	DebounceMs int      `json:"debounce_ms"`
+	Ignore     []string `json:"ignore"` // patrones globales, para todos los pares
+	Pairs      []Pair   `json:"pairs"`
+}
+
+// Pair es un origen que se refleja en un destino.
+type Pair struct {
+	Name        string   `json:"name"`
+	Source      string   `json:"source"`
+	Destination string   `json:"destination"`
+	Delete      bool     `json:"delete"`           // borrar en el destino lo que ya no esté en el origen
+	Paused      bool     `json:"paused"`           // si es true, este par no se sincroniza
+	Ignore      []string `json:"ignore,omitempty"` // patrones solo de este par
+}
+
+// Default devuelve una configuración inicial sin pares.
+func Default() Config {
+	return Config{
+		Version:    CurrentVersion,
+		DebounceMs: DefaultDebounceMs,
+		Ignore:     append([]string(nil), DefaultIgnore...),
+		Pairs:      []Pair{},
+	}
+}
+
+// DefaultPath es la ubicación estándar del fichero en el perfil del usuario:
+// %AppData%\syncer\config.json en Windows, ~/.config/syncer/config.json en Linux.
+func DefaultPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "syncer", "config.json"), nil
+}
+
+func (c *Config) applyDefaults() {
+	if c.Version == 0 {
+		c.Version = CurrentVersion
+	}
+	if c.DebounceMs == 0 {
+		c.DebounceMs = DefaultDebounceMs
+	}
+}
+
+// Load lee y valida el fichero. Rechaza campos desconocidos para detectar
+// erratas (por ejemplo "destinaton"). Si el fichero no existe, el error
+// cumple errors.Is(err, fs.ErrNotExist).
+func Load(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var cfg Config
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("JSON no válido: %w", err)
+	}
+	cfg.applyDefaults()
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Save valida y guarda la configuración de forma atómica (fichero temporal
+// y renombrado), para no dejar nunca un fichero a medias.
+func Save(path string, c Config) error {
+	c.applyDefaults()
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if c.Ignore == nil {
+		c.Ignore = []string{}
+	}
+	if c.Pairs == nil {
+		c.Pairs = []Pair{}
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func usable(p Pair) bool {
+	return p.Source != "" && p.Destination != "" &&
+		filepath.IsAbs(p.Source) && filepath.IsAbs(p.Destination)
+}
+
+// Validate comprueba la configuración y devuelve todos los problemas
+// encontrados a la vez, no solo el primero.
+func (c Config) Validate() error {
+	var errs []error
+
+	if c.Version != CurrentVersion {
+		errs = append(errs, fmt.Errorf("versión de configuración %d no soportada (se esperaba %d)", c.Version, CurrentVersion))
+	}
+	if c.DebounceMs < minDebounceMs || c.DebounceMs > maxDebounceMs {
+		errs = append(errs, fmt.Errorf("debounce_ms debe estar entre %d y %d (es %d)", minDebounceMs, maxDebounceMs, c.DebounceMs))
+	}
+	if err := ignore.Validate(c.Ignore); err != nil {
+		errs = append(errs, fmt.Errorf("ignore global: %w", err))
+	}
+
+	seen := make(map[string]bool)
+	for i, p := range c.Pairs {
+		label := fmt.Sprintf("par %d", i+1)
+		if strings.TrimSpace(p.Name) != "" {
+			label = fmt.Sprintf("par %q", p.Name)
+		}
+
+		key := strings.ToLower(strings.TrimSpace(p.Name))
+		switch {
+		case key == "":
+			errs = append(errs, fmt.Errorf("%s: falta el nombre", label))
+		case seen[key]:
+			errs = append(errs, fmt.Errorf("%s: el nombre está repetido", label))
+		default:
+			seen[key] = true
+		}
+
+		for _, f := range []struct{ what, value string }{
+			{"source", p.Source},
+			{"destination", p.Destination},
+		} {
+			switch {
+			case f.value == "":
+				errs = append(errs, fmt.Errorf("%s: falta %s", label, f.what))
+			case !filepath.IsAbs(f.value):
+				errs = append(errs, fmt.Errorf("%s: %s debe ser una ruta absoluta (es %q)", label, f.what, f.value))
+			}
+		}
+		if usable(p) {
+			if err := mirror.ValidateRoots(p.Source, p.Destination); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", label, err))
+			}
+		}
+		if err := ignore.Validate(p.Ignore); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", label, err))
+		}
+	}
+
+	// Entre pares: un destino no puede solaparse con el origen ni con el
+	// destino de otro par (evita bucles y que dos pares se pisen). Dos pares
+	// con el mismo origen sí están permitidos.
+	for i := range c.Pairs {
+		for j := i + 1; j < len(c.Pairs); j++ {
+			a, b := c.Pairs[i], c.Pairs[j]
+			if !usable(a) || !usable(b) {
+				continue
+			}
+			checks := []struct{ x, y, what string }{
+				{a.Destination, b.Source, "el destino del primero con el origen del segundo"},
+				{b.Destination, a.Source, "el destino del segundo con el origen del primero"},
+				{a.Destination, b.Destination, "los dos destinos"},
+			}
+			for _, ck := range checks {
+				if err := mirror.ValidateRoots(ck.x, ck.y); err != nil {
+					errs = append(errs, fmt.Errorf("los pares %q y %q se solapan: %s", a.Name, b.Name, ck.what))
+				}
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}

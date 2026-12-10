@@ -92,3 +92,39 @@ func TestRunWatchesNewSubdirectories(t *testing.T) {
 	}
 	waitSignal(t, signals)
 }
+
+// Modificar el contenido de un archivo que ya existía en una subcarpeta (sin
+// crear ni borrar nada) también debe detectarse.
+func TestRunDetectsEditsInsideExistingSubdirectories(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "sub", "deep", "c.txt")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("uno"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	signals := startWatcher(t, root)
+
+	if err := os.WriteFile(file, []byte("uno y más"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, signals)
+}
+
+// Reproduce lo que hace el Explorador al borrar una carpeta: la mueve fuera
+// (a la Papelera). Si la vigilancia dejara manejadores abiertos en las
+// subcarpetas, Windows lo rechazaría.
+func TestRunAllowsMovingWatchedSubdirectoriesOut(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	signals := startWatcher(t, root)
+
+	if err := os.Rename(filepath.Join(root, "a"), filepath.Join(outside, "a")); err != nil {
+		t.Fatalf("no se pudo mover una carpeta vigilada: %v", err)
+	}
+	waitSignal(t, signals)
+}

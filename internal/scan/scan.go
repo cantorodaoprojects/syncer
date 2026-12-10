@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,6 +18,10 @@ type Entry struct {
 	IsDir   bool
 }
 
+// IgnoreFunc decide si una ruta relativa (con "/" como separador) se excluye
+// del inventario. Si devuelve true para un directorio, se omite todo su contenido.
+type IgnoreFunc func(rel string, isDir bool) bool
+
 // isTempFile detecta los ficheros temporales que crea filecopy.Safe
 // para que nunca se traten como contenido real.
 func isTempFile(name string) bool {
@@ -27,6 +32,11 @@ func isTempFile(name string) bool {
 // Solo incluye archivos regulares y directorios: se ignoran enlaces
 // simbólicos y otros ficheros especiales.
 func Dir(root string) (map[string]Entry, error) {
+	return DirWithIgnore(root, nil)
+}
+
+// DirWithIgnore es como Dir pero excluye lo que indique ignore (puede ser nil).
+func DirWithIgnore(root string, ignore IgnoreFunc) (map[string]Entry, error) {
 	st, err := os.Stat(root)
 	if err != nil {
 		return nil, err
@@ -46,18 +56,28 @@ func Dir(root string) (map[string]Entry, error) {
 		if !d.IsDir() && isTempFile(d.Name()) {
 			return nil
 		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if ignore != nil && ignore(rel, d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // desapareció mientras recorríamos (p. ej. un temporal)
+			}
 			return err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		result[filepath.ToSlash(rel)] = Entry{
+		result[rel] = Entry{
 			Size:    info.Size(),
 			ModTime: info.ModTime(),
 			IsDir:   info.IsDir(),

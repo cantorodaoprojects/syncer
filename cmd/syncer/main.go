@@ -1,53 +1,71 @@
-// Comando syncer: sincroniza un directorio origen hacia un destino,
-// una sola vez o vigilando cambios en tiempo real.
+// Comando syncer: sincroniza carpetas origen -> destino.
+//
+// Dos modos de uso:
+//   - Un solo par por línea de comandos: syncer -src A -dst B [-watch] ...
+//   - Varios pares desde el fichero de configuración: syncer [-config ruta]
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"time"
 
-	"syncer/internal/mirror"
-	"syncer/internal/scan"
-	"syncer/internal/watch"
+	"syncer/internal/config"
+	"syncer/internal/engine"
 )
 
+func logf(format string, args ...any) {
+	fmt.Printf(format+"\n", args...)
+}
+
 func main() {
-	src := flag.String("src", "", "directorio de origen")
-	dst := flag.String("dst", "", "directorio de destino")
-	del := flag.Bool("delete", false, "borrar en el destino lo que no exista en el origen")
+	src := flag.String("src", "", "modo un par: directorio de origen")
+	dst := flag.String("dst", "", "modo un par: directorio de destino")
+	del := flag.Bool("delete", false, "modo un par: borrar en el destino lo que no exista en el origen")
+	watchMode := flag.Bool("watch", false, "modo un par: quedarse vigilando el origen")
+	debounce := flag.Duration("debounce", 500*time.Millisecond, "modo un par: espera tras el último cambio antes de sincronizar")
 	dry := flag.Bool("dry-run", false, "mostrar qué se haría sin tocar nada")
-	watchMode := flag.Bool("watch", false, "quedarse vigilando el origen y sincronizar en cuanto haya cambios")
-	debounce := flag.Duration("debounce", 500*time.Millisecond, "espera tras el último cambio antes de sincronizar (con -watch)")
+	cfgPath := flag.String("config", "", "ruta del fichero de configuración (por defecto, el de tu usuario)")
+	initCfg := flag.Bool("init", false, "crear un fichero de configuración inicial y salir")
 	flag.Parse()
 
-	if *src == "" || *dst == "" {
-		flag.Usage()
-		os.Exit(2)
+	var err error
+	if *src != "" || *dst != "" {
+		if *src == "" || *dst == "" {
+			fmt.Fprintln(os.Stderr, "error: hay que indicar -src y -dst a la vez")
+			os.Exit(2)
+		}
+		if *watchMode && *dry {
+			fmt.Fprintln(os.Stderr, "error: -watch y -dry-run no se pueden combinar")
+			os.Exit(2)
+		}
+		err = runSingle(*src, *dst, *del, *dry, *watchMode, *debounce)
+	} else {
+		err = runConfig(*cfgPath, *initCfg, *dry)
 	}
-	if *watchMode && *dry {
-		fmt.Fprintln(os.Stderr, "error: -watch y -dry-run no se pueden combinar")
-		os.Exit(2)
-	}
-	if err := run(*src, *dst, *del, *dry, *watchMode, *debounce); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(src, dst string, deleteExtra, dryRun, watchMode bool, debounce time.Duration) error {
-	if err := mirror.ValidateRoots(src, dst); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dst, 0o755); err != nil {
+// runSingle sincroniza un único par indicado por línea de comandos.
+func runSingle(src, dst string, deleteExtra, dryRun, watchMode bool, debounce time.Duration) error {
+	job, err := engine.NewJob(
+		config.Pair{Name: "cli", Source: src, Destination: dst, Delete: deleteExtra},
+		config.DefaultIgnore,
+	)
+	if err != nil {
 		return err
 	}
 
 	if !watchMode {
-		n, err := syncOnce(src, dst, deleteExtra, dryRun)
+		n, err := job.SyncOnce(dryRun, logf)
 		if err != nil {
 			return err
 		}
@@ -57,61 +75,74 @@ func run(src, dst string, deleteExtra, dryRun, watchMode bool, debounce time.Dur
 		return nil
 	}
 
-	// Ctrl+C cancela el contexto y el vigilante termina limpiamente.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	logf := func(format string, args ...any) {
-		fmt.Printf(format+"\n", args...)
-	}
-	onChange := func() error {
-		_, err := syncOnce(src, dst, deleteExtra, false)
-		return err
-	}
-
 	fmt.Printf("Vigilando %s -> %s (Ctrl+C para salir)\n", src, dst)
-	if err := watch.Run(ctx, src, debounce, onChange, logf); err != nil {
+	if err := job.Watch(ctx, debounce, logf); err != nil {
 		return err
 	}
 	fmt.Println("Detenido.")
 	return nil
 }
 
-// syncOnce compara origen y destino y aplica (o simula) los cambios.
-// Devuelve el número de acciones planificadas.
-func syncOnce(src, dst string, deleteExtra, dryRun bool) (int, error) {
-	srcScan, err := scan.Dir(src)
-	if err != nil {
-		return 0, fmt.Errorf("escaneando origen: %w", err)
-	}
-	dstScan, err := scan.Dir(dst)
-	if err != nil {
-		return 0, fmt.Errorf("escaneando destino: %w", err)
+// runConfig sincroniza todos los pares activos del fichero de configuración.
+func runConfig(path string, initCfg, dryRun bool) error {
+	if path == "" {
+		p, err := config.DefaultPath()
+		if err != nil {
+			return err
+		}
+		path = p
 	}
 
-	actions, conflicts := mirror.Plan(srcScan, dstScan, deleteExtra)
-	for _, c := range conflicts {
-		fmt.Printf("CONFLICTO (archivo en un lado, directorio en el otro; no se toca): %s\n", c)
+	if initCfg {
+		if _, err := os.Stat(path); err == nil {
+			fmt.Printf("Ya existe: %s\n", path)
+			return nil
+		}
+		if err := config.Save(path, config.Default()); err != nil {
+			return err
+		}
+		fmt.Printf("Creado: %s\n", path)
+		fmt.Println("Añade tus pares editándolo (en Windows usa / en las rutas, p. ej. D:/mnt/origen) y vuelve a ejecutar syncer.")
+		return nil
 	}
-	if len(actions) == 0 {
-		return 0, nil
+
+	cfg, err := config.Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("no existe %s; créalo con: syncer -init", path)
+	}
+	if err != nil {
+		return fmt.Errorf("configuración %s:\n%w", path, err)
+	}
+
+	jobs, err := engine.JobsFromConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if len(jobs) == 0 {
+		return fmt.Errorf("no hay pares activos en %s (añade alguno o quita \"paused\")", path)
 	}
 
 	if dryRun {
-		for _, a := range actions {
-			fmt.Printf("%s %s\n", a.Kind, a.Path)
+		for _, j := range jobs {
+			if _, err := j.SyncOnce(true, j.Prefixed(logf)); err != nil {
+				fmt.Fprintf(os.Stderr, "[%s] error: %v\n", j.Name, err)
+			}
 		}
-		fmt.Printf("%d acciones (simulación, no se ha tocado nada)\n", len(actions))
-		return len(actions), nil
+		return nil
 	}
 
-	res := mirror.Apply(src, dst, actions, func(format string, args ...any) {
-		fmt.Printf(format+"\n", args...)
-	})
-	fmt.Printf("Hecho: %d directorios creados, %d archivos copiados, %d elementos borrados, %d errores\n",
-		res.Created, res.Copied, res.Deleted, len(res.Errors))
-	if len(res.Errors) > 0 {
-		return len(actions), fmt.Errorf("%d acciones han fallado", len(res.Errors))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	fmt.Printf("Configuración: %s\n", path)
+	fmt.Printf("Vigilando %d pares (Ctrl+C para salir)\n", len(jobs))
+	debounce := time.Duration(cfg.DebounceMs) * time.Millisecond
+	if err := engine.RunAll(ctx, jobs, debounce, logf); err != nil {
+		return err
 	}
-	return len(actions), nil
+	fmt.Println("Detenido.")
+	return nil
 }
