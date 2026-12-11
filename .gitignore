@@ -1,0 +1,19 @@
+# Ejecutables generados por scripts/build
+/bin/
+*.exe
+
+# Salidas de compilación y de tests
+*.test
+*.out
+coverage.*
+
+# Logs y temporales
+*.log
+*.tmp
+
+# Editor y sistema operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

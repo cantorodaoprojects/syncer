@@ -1,8 +1,12 @@
-// Comando syncer: sincroniza carpetas origen -> destino.
+// Comando syncer: sincroniza carpetas origen -> destino desde la línea de
+// comandos y gestiona el arranque automático del proceso en segundo plano
+// (syncerd).
 //
-// Dos modos de uso:
-//   - Un solo par por línea de comandos: syncer -src A -dst B [-watch] ...
-//   - Varios pares desde el fichero de configuración: syncer [-config ruta]
+// Usos:
+//   - Un solo par:            syncer -src A -dst B [-watch] ...
+//   - Pares de la config:     syncer [-config ruta] [-dry-run]
+//   - Crear configuración:    syncer -init
+//   - Arranque automático:    syncer -install | -uninstall | -status
 package main
 
 import (
@@ -10,13 +14,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"time"
 
+	"syncer/internal/autostart"
 	"syncer/internal/config"
+	"syncer/internal/daemon"
 	"syncer/internal/engine"
+	"syncer/internal/instance"
+	"syncer/internal/logfile"
 )
 
 func logf(format string, args ...any) {
@@ -32,10 +41,20 @@ func main() {
 	dry := flag.Bool("dry-run", false, "mostrar qué se haría sin tocar nada")
 	cfgPath := flag.String("config", "", "ruta del fichero de configuración (por defecto, el de tu usuario)")
 	initCfg := flag.Bool("init", false, "crear un fichero de configuración inicial y salir")
+	install := flag.Bool("install", false, "instalar el arranque automático de syncerd al iniciar sesión")
+	uninstall := flag.Bool("uninstall", false, "quitar el arranque automático de syncerd")
+	status := flag.Bool("status", false, "mostrar si syncerd está instalado y en ejecución")
 	flag.Parse()
 
 	var err error
-	if *src != "" || *dst != "" {
+	switch {
+	case *install:
+		err = runInstall(*cfgPath)
+	case *uninstall:
+		err = runUninstall()
+	case *status:
+		err = runStatus(*cfgPath)
+	case *src != "" || *dst != "":
 		if *src == "" || *dst == "" {
 			fmt.Fprintln(os.Stderr, "error: hay que indicar -src y -dst a la vez")
 			os.Exit(2)
@@ -45,7 +64,7 @@ func main() {
 			os.Exit(2)
 		}
 		err = runSingle(*src, *dst, *del, *dry, *watchMode, *debounce)
-	} else {
+	default:
 		err = runConfig(*cfgPath, *initCfg, *dry)
 	}
 	if err != nil {
@@ -88,15 +107,14 @@ func runSingle(src, dst string, deleteExtra, dryRun, watchMode bool, debounce ti
 
 // runConfig sincroniza todos los pares activos del fichero de configuración.
 func runConfig(path string, initCfg, dryRun bool) error {
-	if path == "" {
-		p, err := config.DefaultPath()
-		if err != nil {
-			return err
-		}
-		path = p
-	}
-
 	if initCfg {
+		if path == "" {
+			p, err := config.DefaultPath()
+			if err != nil {
+				return err
+			}
+			path = p
+		}
 		if _, err := os.Stat(path); err == nil {
 			fmt.Printf("Ya existe: %s\n", path)
 			return nil
@@ -109,40 +127,135 @@ func runConfig(path string, initCfg, dryRun bool) error {
 		return nil
 	}
 
-	cfg, err := config.Load(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("no existe %s; créalo con: syncer -init", path)
-	}
-	if err != nil {
-		return fmt.Errorf("configuración %s:\n%w", path, err)
-	}
-
-	jobs, err := engine.JobsFromConfig(cfg)
+	resolved, cfg, jobs, err := daemon.LoadJobs(path)
 	if err != nil {
 		return err
-	}
-	if len(jobs) == 0 {
-		return fmt.Errorf("no hay pares activos en %s (añade alguno o quita \"paused\")", path)
 	}
 
 	if dryRun {
 		for _, j := range jobs {
-			if _, err := j.SyncOnce(true, j.Prefixed(logf)); err != nil {
+			n, err := j.SyncOnce(true, j.Prefixed(logf))
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "[%s] error: %v\n", j.Name, err)
+				continue
+			}
+			if n == 0 {
+				fmt.Printf("[%s] Todo sincronizado.\n", j.Name)
 			}
 		}
 		return nil
 	}
 
+	release, err := instance.Acquire("syncer")
+	if errors.Is(err, instance.ErrAlreadyRunning) {
+		return errors.New("ya hay otra instancia de syncer en ejecución (¿el proceso en segundo plano? mira: syncer -status)")
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	fmt.Printf("Configuración: %s\n", path)
+	fmt.Printf("Configuración: %s\n", resolved)
 	fmt.Printf("Vigilando %d pares (Ctrl+C para salir)\n", len(jobs))
 	debounce := time.Duration(cfg.DebounceMs) * time.Millisecond
 	if err := engine.RunAll(ctx, jobs, debounce, logf); err != nil {
 		return err
 	}
 	fmt.Println("Detenido.")
+	return nil
+}
+
+// daemonExe localiza syncerd junto al ejecutable actual.
+func daemonExe() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	name := "syncerd"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	p := filepath.Join(filepath.Dir(exe), name)
+	if _, err := os.Stat(p); err != nil {
+		return "", fmt.Errorf("no encuentro %s junto a syncer. Compila los dos programas (scripts/build.ps1 en Windows, scripts/build.sh en Linux) y ejecuta el syncer de la carpeta bin, no con go run", p)
+	}
+	return p, nil
+}
+
+func runInstall(cfgPath string) error {
+	exe, err := daemonExe()
+	if err != nil {
+		return err
+	}
+	var args []string
+	if cfgPath != "" {
+		abs, err := filepath.Abs(cfgPath)
+		if err != nil {
+			return err
+		}
+		args = []string{"-config", abs}
+	}
+	if err := autostart.Install(exe, args...); err != nil {
+		return err
+	}
+
+	fmt.Printf("Arranque automático instalado: %s\n", exe)
+	if runtime.GOOS == "windows" {
+		fmt.Println("Se iniciará la próxima vez que abras sesión. Para arrancarlo ahora:")
+		fmt.Printf("  Start-Process \"%s\"\n", exe)
+	} else {
+		fmt.Println("Ya está en marcha y arrancará con tu sesión.")
+	}
+	if lp, err := logfile.DefaultPath(); err == nil {
+		fmt.Printf("Log: %s\n", lp)
+	}
+	return nil
+}
+
+func runUninstall() error {
+	if err := autostart.Uninstall(); err != nil {
+		return err
+	}
+	fmt.Println("Arranque automático desinstalado.")
+	if runtime.GOOS == "windows" {
+		fmt.Println("Si syncerd sigue en ejecución, páralo con: Stop-Process -Name syncerd")
+	}
+	return nil
+}
+
+func runStatus(cfgPath string) error {
+	st, err := autostart.Check()
+	if err != nil {
+		return err
+	}
+	if st.Installed {
+		fmt.Printf("Arranque automático: instalado (%s)\n", st.Detail)
+	} else {
+		fmt.Println("Arranque automático: no instalado")
+	}
+
+	release, err := instance.Acquire("syncer")
+	switch {
+	case errors.Is(err, instance.ErrAlreadyRunning):
+		fmt.Println("En ejecución: sí")
+	case err != nil:
+		return err
+	default:
+		release()
+		fmt.Println("En ejecución: no")
+	}
+
+	if cfgPath == "" {
+		if p, err := config.DefaultPath(); err == nil {
+			cfgPath = p
+		}
+	}
+	fmt.Printf("Configuración: %s\n", cfgPath)
+	if lp, err := logfile.DefaultPath(); err == nil {
+		fmt.Printf("Log: %s\n", lp)
+	}
 	return nil
 }
