@@ -32,3 +32,4 @@ Paso 1 y 2 completados: escaneo, comparación y copia segura unidireccional por 
 Paso 3: vigilancia en tiempo real con debounde.
 Paso 4: estado persistente y configuración.
 Paso 5: Proceso en Windows, servicio en Linux, con logs.
+Paso 6: Icono de bandeja, interfaz web y README.md

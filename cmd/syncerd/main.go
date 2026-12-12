@@ -1,6 +1,7 @@
-// Comando syncerd: el proceso en segundo plano. Sincroniza todos los pares de
-// la configuración, escribe su actividad en un fichero de log y no muestra
-// ninguna ventana (en Windows se compila con -H=windowsgui; ver scripts/).
+// Comando syncerd: la aplicación en segundo plano. Sincroniza los pares de la
+// configuración, muestra el icono de la bandeja, sirve la interfaz web local
+// y escribe su actividad en un fichero de log. No muestra ninguna ventana (en
+// Windows se compila con -H=windowsgui; ver scripts/).
 package main
 
 import (
@@ -12,9 +13,12 @@ import (
 	"os/signal"
 	"syscall"
 
-	"syncer/internal/daemon"
+	"syncer/internal/api"
 	"syncer/internal/instance"
 	"syncer/internal/logfile"
+	"syncer/internal/manager"
+	"syncer/internal/openurl"
+	"syncer/internal/tray"
 )
 
 func main() {
@@ -23,6 +27,7 @@ func main() {
 
 func run() int {
 	cfgPath := flag.String("config", "", "ruta del fichero de configuración (por defecto, el de tu usuario)")
+	noTray := flag.Bool("no-tray", false, "no mostrar el icono de la bandeja (para servidores sin escritorio)")
 	flag.Parse()
 
 	logPath, err := logfile.DefaultPath()
@@ -53,10 +58,55 @@ func run() int {
 	defer stop()
 
 	logf("syncerd iniciado")
-	if err := daemon.Run(ctx, *cfgPath, logf); err != nil {
+
+	mgr, err := manager.New(*cfgPath, logf)
+	if err != nil {
 		logf("ERROR: %v", err)
 		return 1
 	}
+	logf("Configuración: %s", mgr.Path())
+	if err := mgr.Start(); err != nil {
+		logf("ERROR: %v", err)
+		return 1
+	}
+	defer mgr.Stop()
+
+	srv, err := api.New(mgr, logf)
+	if err != nil {
+		logf("ERROR: no se pudo abrir la interfaz local: %v", err)
+		return 1
+	}
+	defer srv.Close()
+
+	openUI := func() {
+		if err := openurl.Open(srv.URL()); err != nil {
+			logf("ERROR abriendo la interfaz: %v", err)
+		}
+	}
+	if len(mgr.Config().Pairs) == 0 {
+		go openUI() // primera vez: enseñar la interfaz para añadir carpetas
+	}
+
+	if *noTray {
+		logf("Sin icono de bandeja. Interfaz: %s", srv.URL())
+		<-ctx.Done()
+	} else {
+		go func() {
+			<-ctx.Done()
+			tray.Quit()
+		}()
+		tray.Run(tray.Callbacks{
+			Status: mgr.Status,
+			Pause:  mgr.Pause,
+			Resume: func() {
+				if err := mgr.Resume(); err != nil {
+					logf("ERROR al reanudar: %v", err)
+				}
+			},
+			Open: openUI,
+		}, func() {})
+	}
+
 	logf("syncerd detenido")
 	return 0
 }

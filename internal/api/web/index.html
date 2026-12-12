@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syncer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9; --card: #ffffff; --text: #1f2328; --muted: #656d76; --border: #d0d7de;
+  --accent: #2f81f7; --ok: #2da44e; --warn: #9a6700; --err: #cf222e; --pause: #6e7781;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #8b949e; --border: #30363d;
+    --accent: #2f81f7; --ok: #3fb950; --warn: #d29922; --err: #f85149; --pause: #8b949e;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; background: var(--card);
+  border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 1; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 16px; margin: 0; }
+.spacer { flex: 1; }
+main { max-width: 860px; margin: 0 auto; padding: 24px; display: grid; gap: 24px; }
+section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; }
+.row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--card); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.ghost { padding: 3px 10px; font-size: 14px; }
+button.danger:hover { border-color: var(--err); color: var(--err); }
+.badge { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 13px; border: 1px solid currentColor; }
+.badge.idle { color: var(--ok); }
+.badge.syncing { color: var(--accent); }
+.badge.paused { color: var(--pause); }
+.badge.error { color: var(--err); }
+.badge.warn { color: var(--warn); }
+.pair { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+.pair-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.paths { color: var(--muted); word-break: break-all; margin-top: 4px; }
+.meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+pre.error { color: var(--err); white-space: pre-wrap; margin: 6px 0 0; font: 13px/1.4 ui-monospace, Consolas, monospace; }
+label { display: block; margin-top: 12px; font-weight: 600; }
+label.check { font-weight: normal; display: flex; gap: 8px; align-items: flex-start; }
+label.check input { margin-top: 5px; }
+.hint { color: var(--muted); font-size: 13px; font-weight: normal; }
+input[type=text], input[type=number], textarea { width: 100%; font: inherit; padding: 6px 8px; margin-top: 4px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+dialog { width: min(560px, 94vw); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
+  background: var(--card); color: var(--text); }
+dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+#dlgError { color: var(--err); white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
+#banner { display: none; padding: 10px 24px; background: var(--err); color: #fff; }
+#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text);
+  color: var(--bg); padding: 8px 16px; border-radius: 8px; display: none; max-width: 90vw; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="banner"></div>
+<header>
+  <h1>Syncer</h1>
+  <span id="state" class="badge idle">…</span>
+  <span class="spacer"></span>
+  <button id="toggle">Pausar todo</button>
+</header>
+
+<main>
+  <section>
+    <div class="row">
+      <h2>Carpetas sincronizadas</h2>
+      <span class="spacer"></span>
+      <button id="add" class="primary">Añadir carpeta</button>
+    </div>
+    <div id="pairs"></div>
+    <p id="empty" class="hint" hidden>Todavía no hay ninguna carpeta. Pulsa «Añadir carpeta» para empezar.</p>
+  </section>
+
+  <section>
+    <h2>Ajustes generales</h2>
+    <label for="globalIgnore">Patrones que se ignoran en todas las carpetas
+      <span class="hint">(uno por línea; por ejemplo <code>*.tmp</code> o <code>node_modules/</code>)</span></label>
+    <textarea id="globalIgnore" rows="6" spellcheck="false"></textarea>
+    <label for="debounce">Espera antes de sincronizar, en milisegundos
+      <span class="hint">(agrupa ráfagas de cambios; entre 50 y 60000)</span></label>
+    <input id="debounce" type="number" min="50" max="60000" step="50">
+    <div class="actions"><button id="saveGeneral" class="primary">Guardar ajustes</button></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2 id="dlgTitle">Carpeta</h2>
+
+  <label for="fName">Nombre</label>
+  <input id="fName" type="text" autocomplete="off">
+
+  <label for="fSource">Carpeta de origen <span class="hint">(ruta completa, p. ej. D:\Fotos o /home/usuario/fotos)</span></label>
+  <input id="fSource" type="text" autocomplete="off" spellcheck="false">
+
+  <label for="fDest">Carpeta de destino</label>
+  <input id="fDest" type="text" autocomplete="off" spellcheck="false">
+
+  <label class="check" style="margin-top:14px">
+    <input id="fDelete" type="checkbox">
+    <span>Borrar en el destino lo que se elimine del origen<br>
+      <span class="hint">Si está desactivado, el destino conserva los archivos que borres en el origen.</span></span>
+  </label>
+  <label class="check">
+    <input id="fPaused" type="checkbox">
+    <span>Pausar solo esta carpeta</span>
+  </label>
+
+  <label for="fIgnore">Patrones a ignorar solo en esta carpeta
+    <span class="hint">(uno por línea; se suman a los generales)</span></label>
+  <textarea id="fIgnore" rows="4" spellcheck="false"></textarea>
+
+  <div id="dlgError"></div>
+  <div class="actions">
+    <button id="dlgCancel">Cancelar</button>
+    <button id="dlgSave" class="primary">Guardar</button>
+  </div>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+
+const token = decodeURIComponent(location.hash.slice(1));
+const $ = (id) => document.getElementById(id);
+const LABEL = { idle: 'Al día', syncing: 'Sincronizando…', paused: 'Pausado', error: 'Error' };
+
+let config = null;
+let status = null;
+let editIndex = -1;
+
+// Crea un elemento DOM; los textos se insertan como texto, nunca como HTML.
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) node.append(c);
+  return node;
+}
+
+async function api(method, path, body) {
+  const headers = { 'X-Syncer-Token': token };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* respuesta sin cuerpo */ }
+  if (!res.ok) throw new Error((data && data.error) || res.statusText || ('Error ' + res.status));
+  return data;
+}
+
+function lines(text) {
+  return text.split('\n').map((s) => s.trim()).filter((s) => s !== '');
+}
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.style.display = 'none'; }, 4000);
+}
+
+function showBanner(msg) {
+  const b = $('banner');
+  b.textContent = msg;
+  b.style.display = msg ? 'block' : 'none';
+}
+
+function renderHeader() {
+  const badge = $('state');
+  badge.textContent = LABEL[status.state] || status.state;
+  badge.className = 'badge ' + status.state;
+  $('toggle').textContent = status.paused ? 'Reanudar' : 'Pausar todo';
+}
+
+function renderPairs() {
+  const box = $('pairs');
+  box.replaceChildren();
+  $('empty').hidden = config.pairs.length > 0;
+
+  config.pairs.forEach((p, i) => {
+    const st = status.pairs.find((s) => s.name === p.name) || {};
+    const state = st.state || 'idle';
+
+    const head = el('div', { class: 'pair-head' },
+      el('strong', {}, p.name),
+      el('span', { class: 'badge ' + state }, LABEL[state] || state));
+    if (p.delete) {
+      head.append(el('span', { class: 'badge warn',
+        title: 'Lo que borres en el origen también se borra en el destino' }, 'Borra en destino'));
+    }
+    head.append(
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'ghost', onclick: () => editPair(i) }, 'Editar'),
+      el('button', { class: 'ghost danger', onclick: () => removePair(i) }, 'Quitar'));
+
+    const card = el('div', { class: 'pair' }, head,
+      el('div', { class: 'paths' }, p.source, ' → ', p.destination));
+    if (st.last_sync) {
+      card.append(el('div', { class: 'meta' },
+        'Última comprobación: ' + new Date(st.last_sync * 1000).toLocaleTimeString()));
+    }
+    if (st.last_error) {
+      card.append(el('pre', { class: 'error' }, st.last_error));
+    }
+    box.append(card);
+  });
+}
+
+function renderSettings() {
+  $('globalIgnore').value = (config.ignore || []).join('\n');
+  $('debounce').value = config.debounce_ms;
+}
+
+async function refreshStatus() {
+  status = await api('GET', '/api/status');
+  renderHeader();
+  if (config) renderPairs();
+}
+
+async function load() {
+  config = await api('GET', '/api/config');
+  await refreshStatus();
+  renderSettings();
+}
+
+async function saveConfig(next) {
+  config = await api('PUT', '/api/config', next);
+  renderSettings();
+  await refreshStatus();
+}
+
+function editPair(i) {
+  editIndex = i;
+  const p = i >= 0 ? config.pairs[i]
+    : { name: '', source: '', destination: '', delete: false, paused: false, ignore: [] };
+  $('dlgTitle').textContent = i >= 0 ? 'Editar carpeta' : 'Añadir carpeta';
+  $('fName').value = p.name;
+  $('fSource').value = p.source;
+  $('fDest').value = p.destination;
+  $('fDelete').checked = !!p.delete;
+  $('fPaused').checked = !!p.paused;
+  $('fIgnore').value = (p.ignore || []).join('\n');
+  $('dlgError').textContent = '';
+  $('dlg').showModal();
+}
+
+async function removePair(i) {
+  const name = config.pairs[i].name;
+  if (!confirm('¿Dejar de sincronizar «' + name + '»?\nLos archivos que ya estén copiados no se borran.')) return;
+  const next = structuredClone(config);
+  next.pairs.splice(i, 1);
+  try {
+    await saveConfig(next);
+    toast('Carpeta quitada');
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+$('add').addEventListener('click', () => editPair(-1));
+$('dlgCancel').addEventListener('click', () => $('dlg').close());
+
+$('dlgSave').addEventListener('click', async () => {
+  const before = editIndex >= 0 ? config.pairs[editIndex] : null;
+  const pair = {
+    name: $('fName').value.trim(),
+    source: $('fSource').value.trim(),
+    destination: $('fDest').value.trim(),
+    delete: $('fDelete').checked,
+    paused: $('fPaused').checked,
+    ignore: lines($('fIgnore').value),
+  };
+  if (pair.delete && !(before && before.delete)) {
+    if (!confirm('Con esta opción, cuando borres un archivo o una carpeta en el origen,\n' +
+                 'también se borrará en el destino.\n\n¿Seguro que quieres activarla?')) return;
+  }
+  const next = structuredClone(config);
+  if (editIndex >= 0) next.pairs[editIndex] = pair; else next.pairs.push(pair);
+  try {
+    await saveConfig(next);
+    $('dlg').close();
+    toast('Guardado');
+  } catch (e) {
+    $('dlgError').textContent = e.message;
+  }
+});
+
+$('saveGeneral').addEventListener('click', async () => {
+  const next = structuredClone(config);
+  next.ignore = lines($('globalIgnore').value);
+  next.debounce_ms = parseInt($('debounce').value, 10) || 0;
+  try {
+    await saveConfig(next);
+    toast('Ajustes guardados');
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+$('toggle').addEventListener('click', async () => {
+  try {
+    status = await api('POST', status.paused ? '/api/resume' : '/api/pause');
+    renderHeader();
+    renderPairs();
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+load().then(() => {
+  setInterval(() => {
+    refreshStatus().then(() => showBanner('')).catch((e) => showBanner('Sin conexión con Syncer: ' + e.message));
+  }, 2000);
+}).catch((e) => showBanner(e.message));
+</script>
+</body>
+</html>
