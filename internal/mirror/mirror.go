@@ -3,15 +3,15 @@
 package mirror
 
 import (
+	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"syncer/internal/filecopy"
 	"syncer/internal/scan"
+	"syncer/internal/store"
 )
 
 // Kind es el tipo de acción a realizar en el destino.
@@ -148,28 +148,30 @@ type Result struct {
 	Errors  []error
 }
 
-// Apply ejecuta las acciones. Si una falla, registra el error y continúa
-// con las demás.
-func Apply(srcRoot, dstRoot string, actions []Action, logf func(format string, args ...any)) Result {
+// Apply ejecuta las acciones sobre dst, leyendo de src. Si una falla, registra
+// el error y continúa con las demás. Si ctx se cancela, se detiene.
+func Apply(ctx context.Context, src, dst store.Store, actions []Action, logf func(format string, args ...any)) Result {
 	var res Result
 	for _, a := range actions {
-		srcPath := filepath.Join(srcRoot, filepath.FromSlash(a.Path))
-		dstPath := filepath.Join(dstRoot, filepath.FromSlash(a.Path))
+		if err := ctx.Err(); err != nil {
+			res.Errors = append(res.Errors, err)
+			break
+		}
 
 		var err error
 		switch a.Kind {
 		case MakeDir:
-			err = os.MkdirAll(dstPath, 0o755)
+			err = dst.Mkdir(ctx, a.Path)
 			if err == nil {
 				res.Created++
 			}
 		case CopyFile:
-			err = filecopy.Safe(srcPath, dstPath)
+			err = copyFile(ctx, src, dst, a.Path)
 			if err == nil {
 				res.Copied++
 			}
 		case Delete:
-			err = os.Remove(dstPath)
+			err = dst.Delete(ctx, a.Path)
 			if err == nil {
 				res.Deleted++
 			}
@@ -183,4 +185,16 @@ func Apply(srcRoot, dstRoot string, actions []Action, logf func(format string, a
 		logf("%s %s", a.Kind, a.Path)
 	}
 	return res
+}
+
+// copyFile lee un archivo de src y lo escribe en dst. Los metadatos (tamaño,
+// fecha) son los del archivo realmente abierto, no los del último listado.
+func copyFile(ctx context.Context, src, dst store.Store, p string) error {
+	rc, meta, err := src.Open(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	_, err = dst.Put(ctx, p, rc, meta)
+	return err
 }

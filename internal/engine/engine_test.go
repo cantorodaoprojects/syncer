@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,7 +58,7 @@ func TestSyncOnceRespectsIgnore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := job.SyncOnce(false, noLog); err != nil {
+	if _, err := job.SyncOnce(context.Background(), false, noLog); err != nil {
 		t.Fatal(err)
 	}
 
@@ -90,7 +91,7 @@ func TestSyncOnceFailsWithoutTouchingDestinationWhenSourceIsMissing(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := job.SyncOnce(false, noLog); err == nil {
+	if _, err := job.SyncOnce(context.Background(), false, noLog); err == nil {
 		t.Error("un origen inexistente debería dar error")
 	}
 	if !exists(dst, "importante.txt") {
@@ -136,4 +137,23 @@ func TestRunAllSyncsEveryPair(t *testing.T) {
 	// Cambio en caliente en el segundo par.
 	write(t, src2, "dos.txt", "2")
 	eventually(t, "copia en caliente en p2", func() bool { return exists(dst2, "dos.txt") })
+}
+
+func TestSyncOnceStopsWhenCanceled(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, src, "a.txt", "contenido")
+
+	job, err := NewJob(config.Pair{Name: "t", Source: src, Destination: dst}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := job.SyncOnce(ctx, false, noLog); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, quería context.Canceled", err)
+	}
+	if exists(dst, "a.txt") {
+		t.Error("con el contexto cancelado no debería copiarse nada")
+	}
 }

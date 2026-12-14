@@ -1,0 +1,191 @@
+# Syncer v2 — diseño
+
+Documento vivo. Estado: borrador acordado en conversación; se ajusta al terminar cada pieza.
+
+## 1. Objetivos
+
+1. **No perder datos**: papelera de sincronización y versiones anteriores antes de borrar o sobrescribir.
+2. **Bidireccional** con detección de conflictos fiable.
+3. **Nube** mediante WebDAV (primero Scramble) con el mismo motor que lo local.
+4. Mantener lo bueno de la v1: tiempo real, copias atómicas, interfaz sencilla, un solo proceso.
+
+No objetivos por ahora: sincronización directa entre equipos de la red (peer-to-peer), cifrado propio en el cliente,
+sincronización selectiva por archivo, cambios de permisos/atributos.
+
+## 2. Principios
+
+- La lógica que decide **qué hacer** es una función pura (estado anterior + lado A + lado B → acciones) y se prueba con
+  tablas de casos, sin tocar el disco.
+- Los almacenes se describen con **capacidades**, no con `if proveedor == ...`.
+- Todo almacén nuevo debe superar la batería `storetest.Run`.
+- El estado de «qué se sincronizó la última vez» vive en una base de datos fuera de las carpetas sincronizadas.
+- Ante la duda, **conservar**: un conflicto nunca borra información.
+
+## 3. Arquitectura
+
+```
+ interfaz web / bandeja
+          │
+       manager   ── pausa, reanudar, aplicar configuración, estado
+          │
+        engine   ── un Job por par: vigila, planifica, aplica
+       ┌──┴─────────────┐
+   planificador      estado (SQLite)
+   (función pura)    base / conflictos / papelera
+       │
+   ┌───┴────┐
+ Store A   Store B     (Local, WebDAV, ...)
+```
+
+Cada lado tiene su propio mecanismo de avisos: **eventos del sistema** en un almacén local; **sondeo periódico** en uno remoto.
+
+## 4. Almacenamiento (`internal/store`) — hecho en `feat/almacen-abstracto`
+
+Interfaz `Store`: `Name`, `Capabilities`, `EnsureRoot`, `List`, `Open`, `Put`, `Mkdir`, `Delete`; todas reciben `context.Context`.
+
+- `Open` devuelve los metadatos del archivo realmente abierto (no los del último listado).
+- `Put` es atómico, crea las carpetas que falten y devuelve los metadatos resultantes (con la `Version` en remotos).
+- `Delete` es idempotente. Lo que no existe da un error que cumple `errors.Is(err, fs.ErrNotExist)`.
+- Las rutas son relativas, con `/`, validadas con `fs.ValidPath` (más rechazo de `\` y `:` en Windows) para que un
+  almacén nunca pueda salirse de su raíz.
+- `Capabilities`: `PreservesModTime`, `AtomicPut`, `Versions`.
+- Pendiente de añadir cuando haga falta: `Move` (papelera y subida atómica remota) y `Stat`.
+
+`storetest.Run` es la batería de contrato: lista vacía, carpetas anidadas, ida y vuelta de `Put`/`Open`, sobrescritura sin
+restos, borrado, inexistentes, rutas no válidas, `ignore`, nombres con caracteres especiales y cancelación (también a
+mitad de una copia). El almacén WebDAV deberá pasarla entera (con un servidor de pruebas, y opcionalmente contra Scramble).
+
+## 5. Estado persistente (SQLite)
+
+Driver `modernc.org/sqlite` (Go puro, sin compilador de C en Windows). Un fichero por equipo en la carpeta de datos de la
+aplicación (`%LocalAppData%\syncer\state.db`), nunca dentro de una carpeta sincronizada. Migraciones con `PRAGMA user_version`.
+La configuración JSON pasa a `version: 2` y se migra sola desde la 1.
+
+Esquema borrador (lado «A» y «B»; en modo espejo, A = origen):
+
+```sql
+CREATE TABLE base (            -- cómo estaba cada archivo tras la última sincronización correcta
+  pair TEXT NOT NULL, path TEXT NOT NULL, is_dir INTEGER NOT NULL,
+  a_size INTEGER, a_mtime_ns INTEGER, a_version TEXT, a_hash TEXT,
+  b_size INTEGER, b_mtime_ns INTEGER, b_version TEXT, b_hash TEXT,
+  synced_at INTEGER NOT NULL,
+  PRIMARY KEY (pair, path));
+
+CREATE TABLE conflict (id INTEGER PRIMARY KEY, pair TEXT, path TEXT, detected_at INTEGER,
+  a_info TEXT, b_info TEXT, resolution TEXT, resolved_at INTEGER);
+
+CREATE TABLE trash (id INTEGER PRIMARY KEY, pair TEXT, side TEXT, original_path TEXT,
+  trash_path TEXT, deleted_at INTEGER, size INTEGER, reason TEXT);
+```
+
+## 6. Planificador a tres bandas
+
+Para cada ruta se compara el estado actual de A, el de B y la **base** (la última vez). Un lado «ha cambiado» si su
+tamaño/fecha (local) o su versión (remoto) difieren de la base; el hash solo se calcula cuando hay ambigüedad.
+
+| Base | A | B | Acción |
+|---|---|---|---|
+| no | existe | no | copiar A → B |
+| no | no | existe | copiar B → A |
+| no | existe | existe, igual | registrar base |
+| no | existe | existe, distinto | **conflicto** |
+| sí | igual | igual | nada |
+| sí | cambió | igual | copiar A → B |
+| sí | igual | cambió | copiar B → A |
+| sí | cambió | cambió, mismo contenido | actualizar base |
+| sí | cambió | cambió, distinto | **conflicto** |
+| sí | borrado | igual | borrar B (a la papelera) |
+| sí | igual | borrado | borrar A (a la papelera) |
+| sí | borrado | cambió | **conflicto**: se conserva el cambiado (copiar B → A) |
+| sí | cambió | borrado | **conflicto**: se conserva el cambiado (copiar A → B) |
+| sí | borrado | borrado | olvidar la base |
+
+Las carpetas siguen las mismas reglas; una carpeta solo se borra cuando queda vacía.
+
+## 7. Modos y conflictos
+
+Modo por par: **espejo** (A manda; es el de la v1), **copiar** (espejo sin borrados) y **bidireccional**.
+
+Política de conflictos (por par): `conservar ambas` (por defecto), `preguntar`, `la más reciente`, `A`, `B`.
+
+- *Conservar ambas*: la versión perdedora se renombra `nombre (conflicto AAAA-MM-DD equipo).ext` y se sincroniza como
+  un archivo más. No bloquea el motor.
+- *Preguntar*: el conflicto queda en la tabla `conflict`, no se toca ninguna de las dos versiones y la interfaz ofrece
+  mantener A, B o ambas. Se construye encima del anterior.
+
+## 8. Papelera y versiones
+
+Antes de borrar o sobrescribir un archivo, el motor lo **mueve** (renombrado dentro del mismo disco, instantáneo) a
+`<raíz>/.syncer/papelera/AAAA-MM-DD_HHMMSS/<ruta original>`; las sobrescrituras van a `.syncer/versiones/`.
+
+- `.syncer/` se excluye **siempre** de escaneos y vigilancia (si no, la papelera provocaría bucles).
+- Retención configurable: N días y/o tamaño máximo; limpieza periódica.
+- Restaurar desde la interfaz (lista leída de la tabla `trash`).
+- En remoto, lo mismo con `MOVE` si el servidor lo permite (ver §10).
+- **Se implementa antes que la bidireccionalidad**: con sincronización en ambos sentidos un error borraría datos en los dos lados.
+
+## 9. Vigilancia y bucles
+
+- Local: los eventos actuales; en bidireccional se vigilan las dos carpetas.
+- Remoto: sondeo cada N segundos (por defecto 60) comparando el listado con la base.
+- Evitar bucles: tras escribir un archivo, se registra en la base lo que se escribió; un cambio que coincide con ello
+  no cuenta como cambio del usuario.
+
+## 10. WebDAV y Scramble
+
+El cliente de escritorio de Scramble expone un **servidor WebDAV local** (`127.0.0.1`, puerto configurable, autenticación
+Basic o Digest, cabecera `Server: Scramble WebDAV`) que cifra y descifra al vuelo. Resultados de `davprobe` (13-12-2026,
+Basic, `http://127.0.0.1:1900/`):
+
+| Capacidad | Resultado |
+|---|---|
+| Clases WebDAV | `DAV: 1, 2` (anuncia bloqueos; sin probar) |
+| ETag por archivo | sí, y cambia al modificar |
+| ETag de carpetas | no: la raíz devuelve siempre `0`, y no cambia si cambia algo dentro |
+| Subida condicional (`If-Match`) | **ignorada**: sobrescribe aunque el ETag sea erróneo |
+| Conservar la fecha original (`X-OC-Mtime`, `PROPPATCH`) | no: la fecha es la de subida |
+| `MOVE` | respondió 204 (la primera versión de la sonda lo interpretó mal; **repetir**); con `Overwrite: F` sobre un destino existente respondió 403 |
+| `Depth: infinity` | permitido: un solo `PROPFIND` lista todo el árbol |
+| Nombres con tildes, espacios, `& # %` | correctos |
+| Latencias | `PROPFIND` de un archivo 8 ms; listar una carpeta 483 ms; `PUT` de 4 bytes 2301 ms; `GET` 423 ms; `MKCOL` 181 ms |
+| Velocidad | subida 3,9 MiB/s; descarga 10,1 MiB/s |
+
+Consecuencias para el diseño:
+
+1. **Paralelismo**: con ~2 s por archivo pequeño, sincronizar miles de archivos en serie sería inviable. El almacén
+   remoto usará varios trabajadores simultáneos (4–8 por defecto, configurable).
+2. **Detección de cambios remotos** con un `PROPFIND` `Depth: infinity` por ciclo, comparando los ETag con la base. No hay
+   ETag de carpeta, así que no existe una consulta barata de «¿hay algo nuevo?»; el intervalo de sondeo será configurable.
+3. **Sin control de concurrencia en el servidor**: antes de sobrescribir un archivo remoto se vuelve a consultar su ETag
+   (hay una ventana pequeña de carrera), el archivo anterior se mueve a `.syncer/papelera` remota si `MOVE` funciona, y se
+   evaluará el bloqueo `LOCK`.
+4. **Fechas**: el servidor no las conserva, así que la fecha local va a la base de datos. Entre equipos distintos la
+   fecha no es fiable; en modo bidireccional con remoto se compara por ETag/hash, no por fecha.
+5. **Subida atómica** con `PUT` a un nombre temporal y `MOVE` al final, si se confirma `MOVE`.
+6. **Credenciales** fuera de `config.json`: almacén seguro del sistema (DPAPI en Windows; en Linux, `libsecret` o un
+   fichero con permisos 0600). Decisión pendiente.
+7. Autenticación Basic primero (el servidor solo escucha en `127.0.0.1`); Digest más adelante si hace falta.
+
+Pendiente en una segunda versión de la sonda: repetir `MOVE`, probar `LOCK`/`UNLOCK`, propiedades personalizadas con
+`PROPPATCH` (para guardar la fecha), subidas en paralelo (¿escala?), tiempo de un listado grande (1000 archivos) y HTTPS.
+
+## 11. Hoja de ruta por ramas
+
+| Rama | Contenido | Estado |
+|---|---|---|
+| (v2) | Sonda de WebDAV | hecha |
+| `feat/almacen-abstracto` | `Store` + `Local` + `storetest`, contexto en el motor, `WriteAtomic` | **en curso** |
+| `feat/papelera` | `.syncer/`, retención, restaurar; añade `Move` a `Store` | pendiente |
+| `feat/estado-sqlite` | esquema, migraciones, tabla `base` | pendiente |
+| `feat/motor-v2` | planificador a tres bandas puro, modos, conflictos «conservar ambas» | pendiente |
+| `feat/bidireccional` | vigilar ambos lados, evitar bucles | pendiente |
+| `feat/webdav` | almacén WebDAV, sondeo, transferencias en paralelo, credenciales | pendiente |
+| `feat/conflictos-ui` | conflictos pendientes y restaurar en la interfaz, «Examinar» | pendiente |
+
+## 12. Riesgos y preguntas abiertas
+
+- ¿El rendimiento del puente local de Scramble escala con transferencias en paralelo? (sonda v2)
+- Tamaño máximo de árbol razonable con un `PROPFIND` recursivo cada minuto.
+- Renombrados: de momento un renombrado se ve como borrado + creación; detectarlo por hash evitaría retransmitir archivos grandes.
+- Archivos abiertos o bloqueados (Office) durante la copia.
+- Relojes distintos entre equipos en modo bidireccional con carpetas locales en red.
