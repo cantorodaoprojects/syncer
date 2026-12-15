@@ -277,7 +277,10 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 
 	onChange := func() error {
 		m.update(j.Name, func(s *PairStatus) { s.State = StateSyncing })
-		n, err := j.SyncOnce(false, jlog)
+		n, err := j.SyncOnce(ctx, false, jlog)
+		if err != nil && ctx.Err() != nil {
+			return nil // detenido a mitad (pausa o cambio de configuración): no es un fallo
+		}
 		m.update(j.Name, func(s *PairStatus) {
 			s.LastActions = n
 			if err != nil {

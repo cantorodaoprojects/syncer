@@ -16,6 +16,8 @@ type Entry struct {
 	Size    int64
 	ModTime time.Time
 	IsDir   bool
+	Mode    fs.FileMode // permisos (solo almacenes locales; 0 si no aplica)
+	Version string      // identificador de versión del almacén (p. ej. un ETag); vacío en carpetas locales
 }
 
 // IgnoreFunc decide si una ruta relativa (con "/" como separador) se excluye
@@ -81,6 +83,7 @@ func DirWithIgnore(root string, ignore IgnoreFunc) (map[string]Entry, error) {
 			Size:    info.Size(),
 			ModTime: info.ModTime(),
 			IsDir:   info.IsDir(),
+			Mode:    info.Mode().Perm(),
 		}
 		return nil
 	})

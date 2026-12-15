@@ -84,7 +84,7 @@ func runSingle(src, dst string, deleteExtra, dryRun, watchMode bool, debounce ti
 	}
 
 	if !watchMode {
-		n, err := job.SyncOnce(dryRun, logf)
+		n, err := job.SyncOnce(context.Background(), dryRun, logf)
 		if err != nil {
 			return err
 		}
@@ -134,7 +134,7 @@ func runConfig(path string, initCfg, dryRun bool) error {
 
 	if dryRun {
 		for _, j := range jobs {
-			n, err := j.SyncOnce(true, j.Prefixed(logf))
+			n, err := j.SyncOnce(context.Background(), true, j.Prefixed(logf))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[%s] error: %v\n", j.Name, err)
 				continue
