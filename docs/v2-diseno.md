@@ -149,6 +149,8 @@ sufijo `-2`, `-3`… Sin base de datos: la propia disposición de carpetas es el
 
 - Local: los eventos actuales; en bidireccional se vigilan las dos carpetas.
 - Remoto: sondeo cada N segundos (por defecto 60) comparando el listado con la base.
+- **Reintentos:** si una pasada de sincronización falla (archivo en uso por otro programa, disco ausente), se reintenta
+  sola con espera creciente (30 s, 1 min, 2 min, 5 min) hasta que funcione; un cambio nuevo adelanta el reintento.
 - Evitar bucles: tras escribir un archivo, se registra en la base lo que se escribió; un cambio que coincide con ello
   no cuenta como cambio del usuario.
 
@@ -196,7 +198,8 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 |---|---|---|
 | (v2) | Sonda de WebDAV | hecha |
 | `feat/almacen-abstracto` | `Store` + `Local` + `storetest`, contexto en el motor, `WriteAtomic` | hecha |
-| `feat/papelera` | `.syncer/`, retención, restaurar; añade `Stat`, `Move` y `ListDir` a `Store` | **en curso** |
+| `feat/papelera` | `.syncer/`, retención, restaurar; añade `Stat`, `Move` y `ListDir` a `Store` | hecha |
+| `fix/reintentos` | reintentos con espera creciente, log más claro, log UTF-8 con marca en Windows | **en curso** |
 | `feat/estado-sqlite` | esquema, migraciones, tabla `base` | pendiente |
 | `feat/motor-v2` | planificador a tres bandas puro, modos, conflictos «conservar ambas» | pendiente |
 | `feat/bidireccional` | vigilar ambos lados, evitar bucles | pendiente |

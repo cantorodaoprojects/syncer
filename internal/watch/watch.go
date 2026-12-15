@@ -15,6 +15,12 @@ import (
 	"time"
 )
 
+// retryDelays son las esperas antes de reintentar tras un fallo, cada vez más
+// largas. Los fallos suelen ser pasajeros (un archivo abierto por otro programa,
+// un disco que tarda en aparecer) y, sin reintento, un archivo que falló se
+// quedaría sin sincronizar hasta el siguiente cambio. Es variable para los tests.
+var retryDelays = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
+
 // source avisa de que algo ha cambiado bajo la raíz vigilada. No dice qué:
 // quien lo usa vuelve a comparar todo el árbol.
 type source struct {
@@ -40,20 +46,33 @@ func Run(ctx context.Context, root string, debounce time.Duration, onChange func
 	}
 	defer src.close()
 
-	if err := onChange(); err != nil {
-		logf("ERROR sincronizando: %v", err)
-	}
-
 	var timer *time.Timer
 	var timerC <-chan time.Time
-	trigger := func() {
+	arm := func(d time.Duration) {
 		if timer == nil {
-			timer = time.NewTimer(debounce)
+			timer = time.NewTimer(d)
 			timerC = timer.C
 		} else {
-			timer.Reset(debounce)
+			timer.Reset(d)
 		}
 	}
+
+	// runSync llama a onChange y, si falla, programa un reintento con espera
+	// creciente. Un cambio nuevo adelanta el reintento (vuelve a la espera normal).
+	failures := 0
+	runSync := func() {
+		err := onChange()
+		if err == nil {
+			failures = 0
+			return
+		}
+		d := retryDelays[min(failures, len(retryDelays)-1)]
+		failures++
+		logf("ERROR sincronizando: %v (se reintentará en %s)", err, d)
+		arm(d)
+	}
+
+	runSync() // la sincronización inicial
 
 	for {
 		select {
@@ -69,15 +88,13 @@ func Run(ctx context.Context, root string, debounce time.Duration, onChange func
 					return errors.New("la vigilancia se detuvo")
 				}
 			}
-			trigger()
+			arm(debounce)
 
 		case err := <-src.errs:
 			logf("ERROR del vigilante: %v", err)
 
 		case <-timerC:
-			if err := onChange(); err != nil {
-				logf("ERROR sincronizando: %v", err)
-			}
+			runSync()
 		}
 	}
 }

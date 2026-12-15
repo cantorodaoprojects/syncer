@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: paso 3 de la versión 2 (papelera de sincronización).
+> Última actualización: papelera terminada y reintentos automáticos (versión 2).
 
 ## Objetivo
 
@@ -14,8 +14,9 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - Claude escribe el código y el usuario lo copia al repositorio, ejecuta y pega la salida. **Claude no puede compilar ni
   ejecutar Go en su entorno**, así que todo cambio se verifica con `go vet ./...` y `go test ./...` en la máquina del usuario.
 - Pasos pequeños y verificables, con tests desde el principio. Un commit por paso.
-- Git: `master` = versión 1 estable; `v2` = rama larga de la versión 2; `feat/*` salen de `v2` y vuelven con pull request.
-  Integración continua en GitHub Actions (Linux + Windows).
+- Git: `master` = versión 1 estable; `v2` = rama larga de la versión 2; `feat/*` y `fix/*` salen de `v2` y vuelven con
+  pull request. Integración continua en GitHub Actions (Linux + Windows). **Receta detallada, paso a paso y con los clics de
+  GitHub: `docs/git-flujo.md`** (Claude debe recordarla y dar los pasos concretos en cada entrega).
 - Todo en español: comentarios, mensajes, documentación y conversación.
 - Al abrir una conversación nueva: pegar este archivo y, si procede, `docs/v2-diseno.md`.
 
@@ -48,6 +49,10 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - PowerShell 5 lee UTF-8 como ANSI: usar `Get-Content -Encoding UTF8` y mantener los `.ps1` sin tildes.
 - En JSON de Windows usar `/` en las rutas (o `\\`).
 - `go vet` con `$env:GOOS="linux"` comprueba desde Windows que el código de Linux compila.
+- Nunca commitear directamente en `v2`; los commits locales que GitHub no conoce complican los pull requests
+  (`git config --global pull.ff only` evita merges accidentales).
+- Un archivo abierto por otro programa (una grabación de vídeo, un reproductor) hace fallar la copia o el borrado en Windows:
+  por eso hay reintentos automáticos con espera creciente.
 
 ## Estructura del código
 
@@ -83,6 +88,8 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
       contexto de cancelación en todo el motor, escritura atómica desde un `io.Reader`.
 - [x] **Papelera y versiones** (`feat/papelera`): `.syncer/`, política de retención, restaurar y vaciar desde la
       interfaz; `Store` gana `Stat`, `Move` y `ListDir`.
+- [x] **Reintentos automáticos** (`fix/reintentos`): tras un fallo, vuelve a intentarlo a los 30 s, 1, 2 y 5 min; el log
+      dice qué se movió a la papelera; el log de Windows lleva marca UTF-8 para que PowerShell muestre las tildes.
 - [ ] Estado persistente en SQLite (`modernc.org/sqlite`, sin CGO).
 - [ ] Motor v2: planificador a tres bandas (puro y con muchos tests), modos espejo/copiar/bidireccional, conflictos
       con «conservar ambas».

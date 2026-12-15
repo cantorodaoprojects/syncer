@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	"syncer/internal/api"
@@ -34,7 +35,11 @@ func run() int {
 	if err != nil {
 		return 1
 	}
-	lw, err := logfile.Open(logPath, 5<<20, 3) // 5 MB, 3 copias
+	open := logfile.Open
+	if runtime.GOOS == "windows" {
+		open = logfile.OpenUTF8BOM // para que PowerShell y el Bloc de notas lean bien las tildes
+	}
+	lw, err := open(logPath, 5<<20, 3) // 5 MB, 3 copias
 	if err != nil {
 		return 1
 	}
