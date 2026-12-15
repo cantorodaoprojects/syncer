@@ -90,6 +90,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/config", s.auth(s.putConfig))
 	mux.HandleFunc("POST /api/pause", s.auth(s.pause))
 	mux.HandleFunc("POST /api/resume", s.auth(s.resume))
+	mux.HandleFunc("GET /api/trash", s.auth(s.trashList))
+	mux.HandleFunc("POST /api/trash/restore", s.auth(s.trashRestore))
+	mux.HandleFunc("POST /api/trash/empty", s.auth(s.trashEmpty))
 	return mux
 }
 
@@ -166,4 +169,57 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// ---------------------------------------------------------------- papelera
+
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "JSON no válido: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.m.TrashList(r.Context(), r.URL.Query().Get("pair"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) trashRestore(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pair string `json:"pair"`
+		ID   string `json:"id"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	restored, err := s.m.TrashRestore(r.Context(), req.Pair, req.ID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"restored_as": restored})
+}
+
+func (s *Server) trashEmpty(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pair string `json:"pair"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	n, err := s.m.TrashEmpty(r.Context(), req.Pair)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"removed": n})
 }

@@ -82,6 +82,7 @@ func runSingle(src, dst string, deleteExtra, dryRun, watchMode bool, debounce ti
 	if err != nil {
 		return err
 	}
+	job = job.WithTrash(engine.TrashPolicy(config.DefaultTrash()))
 
 	if !watchMode {
 		n, err := job.SyncOnce(context.Background(), dryRun, logf)

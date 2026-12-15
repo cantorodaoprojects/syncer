@@ -20,6 +20,11 @@ type Entry struct {
 	Version string      // identificador de versión del almacén (p. ej. un ETag); vacío en carpetas locales
 }
 
+// ReservedDir es la carpeta que syncer usa para sus propios datos (papelera,
+// versiones) en la raíz de cada almacén. Los almacenes nunca la incluyen en el
+// listado normal, así que ni se sincroniza ni se borra.
+const ReservedDir = ".syncer"
+
 // IgnoreFunc decide si una ruta relativa (con "/" como separador) se excluye
 // del inventario. Si devuelve true para un directorio, se omite todo su contenido.
 type IgnoreFunc func(rel string, isDir bool) bool

@@ -31,7 +31,30 @@ type Config struct {
 	Version    int      `json:"version"`
 	DebounceMs int      `json:"debounce_ms"`
 	Ignore     []string `json:"ignore"` // patrones globales, para todos los pares
+	Trash      *TrashConfig `json:"trash,omitempty"` // papelera de sincronización; nil = valores por defecto
 	Pairs      []Pair   `json:"pairs"`
+}
+
+// TrashConfig configura la papelera de sincronización: lo que se borra o se
+// sobrescribe en un destino se guarda en .syncer/ antes de perderse.
+type TrashConfig struct {
+	Enabled       bool `json:"enabled"`
+	RetentionDays int  `json:"retention_days"` // 0 = sin límite de tiempo
+	MaxSizeMB     int  `json:"max_size_mb"`    // 0 = sin límite de tamaño
+}
+
+// DefaultTrash es la papelera por defecto: activada, 30 días y 5 GB.
+func DefaultTrash() TrashConfig {
+	return TrashConfig{Enabled: true, RetentionDays: 30, MaxSizeMB: 5120}
+}
+
+// TrashSettings devuelve la configuración de la papelera, o la de por defecto
+// si el fichero no la tenía.
+func (c Config) TrashSettings() TrashConfig {
+	if c.Trash == nil {
+		return DefaultTrash()
+	}
+	return *c.Trash
 }
 
 // Pair es un origen que se refleja en un destino.
@@ -46,10 +69,12 @@ type Pair struct {
 
 // Default devuelve una configuración inicial sin pares.
 func Default() Config {
+	trash := DefaultTrash()
 	return Config{
 		Version:    CurrentVersion,
 		DebounceMs: DefaultDebounceMs,
 		Ignore:     append([]string(nil), DefaultIgnore...),
+		Trash:      &trash,
 		Pairs:      []Pair{},
 	}
 }
@@ -70,6 +95,10 @@ func (c *Config) applyDefaults() {
 	}
 	if c.DebounceMs == 0 {
 		c.DebounceMs = DefaultDebounceMs
+	}
+	if c.Trash == nil {
+		trash := DefaultTrash()
+		c.Trash = &trash
 	}
 }
 
@@ -156,6 +185,14 @@ func (c Config) Validate() error {
 	}
 	if err := ignore.Validate(c.Ignore); err != nil {
 		errs = append(errs, fmt.Errorf("ignore global: %w", err))
+	}
+	if t := c.Trash; t != nil {
+		if t.RetentionDays < 0 || t.RetentionDays > 3650 {
+			errs = append(errs, fmt.Errorf("trash.retention_days debe estar entre 0 y 3650 (es %d)", t.RetentionDays))
+		}
+		if t.MaxSizeMB < 0 || t.MaxSizeMB > 10_000_000 {
+			errs = append(errs, fmt.Errorf("trash.max_size_mb debe estar entre 0 y 10000000 (es %d)", t.MaxSizeMB))
+		}
 	}
 
 	seen := make(map[string]bool)

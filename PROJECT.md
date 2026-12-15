@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: paso 2 de la versión 2 (almacenamiento abstracto).
+> Última actualización: paso 3 de la versión 2 (papelera de sincronización).
 
 ## Objetivo
 
@@ -33,6 +33,9 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - **Copias seguras:** fichero temporal en el mismo directorio y renombrado al final. Los temporales `.syncer-*.tmp` se
   ignoran siempre.
 - **Borrado opcional por carpeta (`delete`)**, desactivado por defecto. Un origen ilegible nunca borra el destino.
+- **Papelera de sincronización (v2):** lo que se borra o se sobrescribe en un destino se mueve antes a
+  `.syncer/papelera/` o `.syncer/versiones/` de ese mismo almacén (30 días y 5 GB por carpeta por defecto) y se restaura
+  desde la interfaz hacia la carpeta de origen. `.syncer/` es una carpeta reservada que ningún almacén lista.
 - **Configuración:** JSON versionado en `%AppData%\syncer\config.json` (Linux: `~/.config/syncer/`), con validación
   completa y campos desconocidos rechazados. Log con rotación en `%LocalAppData%\syncer\syncer.log`.
 - **Patrones de exclusión** globales y por carpeta (sintaxis glob con `/`; sin `**`).
@@ -54,7 +57,8 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 | `cmd/syncerd` | aplicación en segundo plano (motor + bandeja + interfaz web) |
 | `cmd/davprobe` | herramienta de desarrollo: sonda de capacidades de un servidor WebDAV |
 | `internal/scan` | inventario de un directorio local (`Entry`: tamaño, fecha, permisos, versión) |
-| `internal/store` | interfaz `Store` (un lado de la sincronización) + `Local`; `storetest` = batería que debe superar todo almacén |
+| `internal/store` | interfaz `Store` (un lado de la sincronización: listar, abrir, escribir, mover, borrar...) + `Local`; `storetest` = batería que debe superar todo almacén |
+| `internal/trash` | papelera y versiones sobre cualquier `Store`: mover, listar, restaurar, limpiar por edad y tamaño |
 | `internal/mirror` | planificador `Plan` (puro) y `Apply` (sobre `Store`) del modo espejo |
 | `internal/filecopy` | escritura atómica |
 | `internal/watch` | vigilancia de cambios (nativa en Windows, `fsnotify` en el resto) |
@@ -77,7 +81,8 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - [x] Sonda de WebDAV contra Scramble (`cmd/davprobe`) y conclusiones en el diseño.
 - [x] **Almacenamiento abstracto** (`feat/almacen-abstracto`): interfaz `Store`, `Local`, batería `storetest`,
       contexto de cancelación en todo el motor, escritura atómica desde un `io.Reader`.
-- [ ] Papelera y versiones (`.syncer/`) para archivos borrados o sobrescritos.
+- [x] **Papelera y versiones** (`feat/papelera`): `.syncer/`, política de retención, restaurar y vaciar desde la
+      interfaz; `Store` gana `Stat`, `Move` y `ListDir`.
 - [ ] Estado persistente en SQLite (`modernc.org/sqlite`, sin CGO).
 - [ ] Motor v2: planificador a tres bandas (puro y con muchos tests), modos espejo/copiar/bidireccional, conflictos
       con «conservar ambas».
