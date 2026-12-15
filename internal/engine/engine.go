@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"syncer/internal/ignore"
 	"syncer/internal/mirror"
 	"syncer/internal/scan"
+	"syncer/internal/store"
 	"syncer/internal/watch"
 )
 
@@ -25,10 +25,13 @@ type Logf = func(format string, args ...any)
 // Job es un par origen -> destino listo para ejecutarse.
 type Job struct {
 	Name   string
-	Src    string
+	Src    string // carpeta de origen (la que se vigila)
 	Dst    string
 	Delete bool
-	ignore *ignore.Matcher
+
+	ignore   *ignore.Matcher
+	srcStore store.Store
+	dstStore store.Store
 }
 
 // NewJob prepara un par combinando los patrones globales con los del par.
@@ -41,7 +44,15 @@ func NewJob(p config.Pair, globalIgnore []string) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	return Job{Name: p.Name, Src: p.Source, Dst: p.Destination, Delete: p.Delete, ignore: m}, nil
+	return Job{
+		Name:     p.Name,
+		Src:      p.Source,
+		Dst:      p.Destination,
+		Delete:   p.Delete,
+		ignore:   m,
+		srcStore: store.NewLocal(p.Source),
+		dstStore: store.NewLocal(p.Destination),
+	}, nil
 }
 
 // JobsFromConfig crea los trabajos de todos los pares que no estén pausados.
@@ -61,22 +72,23 @@ func JobsFromConfig(cfg config.Config) ([]Job, error) {
 }
 
 // SyncOnce compara origen y destino y aplica (o simula, con dryRun) los
-// cambios. Devuelve el número de acciones planificadas.
+// cambios. Devuelve el número de acciones planificadas. Si ctx se cancela, se
+// interrumpe y devuelve el error del contexto.
 //
 // Si el origen no se puede leer (p. ej. un disco desconectado) devuelve un
 // error sin tocar nada: un origen ilegible nunca significa "borrar el destino".
-func (j Job) SyncOnce(dryRun bool, logf Logf) (int, error) {
+func (j Job) SyncOnce(ctx context.Context, dryRun bool, logf Logf) (int, error) {
 	if !dryRun {
-		if err := os.MkdirAll(j.Dst, 0o755); err != nil {
+		if err := j.dstStore.EnsureRoot(ctx); err != nil {
 			return 0, err
 		}
 	}
 
-	srcScan, err := scan.DirWithIgnore(j.Src, j.ignore.Match)
+	srcScan, err := j.srcStore.List(ctx, j.ignore.Match)
 	if err != nil {
 		return 0, fmt.Errorf("escaneando origen: %w", err)
 	}
-	dstScan, err := scan.DirWithIgnore(j.Dst, j.ignore.Match)
+	dstScan, err := j.dstStore.List(ctx, j.ignore.Match)
 	if err != nil {
 		if dryRun && errors.Is(err, fs.ErrNotExist) {
 			dstScan = map[string]scan.Entry{} // en simulación, un destino inexistente cuenta como vacío
@@ -101,7 +113,11 @@ func (j Job) SyncOnce(dryRun bool, logf Logf) (int, error) {
 		return len(actions), nil
 	}
 
-	res := mirror.Apply(j.Src, j.Dst, actions, logf)
+	res := mirror.Apply(ctx, j.srcStore, j.dstStore, actions, logf)
+	if err := ctx.Err(); err != nil {
+		logf("Sincronización interrumpida")
+		return len(actions), err
+	}
 	logf("Hecho: %d directorios creados, %d archivos copiados, %d elementos borrados, %d errores",
 		res.Created, res.Copied, res.Deleted, len(res.Errors))
 	if len(res.Errors) > 0 {
@@ -113,7 +129,10 @@ func (j Job) SyncOnce(dryRun bool, logf Logf) (int, error) {
 // Watch sincroniza una vez y después vigila el origen hasta que ctx se cancele.
 func (j Job) Watch(ctx context.Context, debounce time.Duration, logf Logf) error {
 	onChange := func() error {
-		_, err := j.SyncOnce(false, logf)
+		_, err := j.SyncOnce(ctx, false, logf)
+		if err != nil && ctx.Err() != nil {
+			return nil // interrumpido al parar: no es un fallo
+		}
 		return err
 	}
 	return watch.Run(ctx, j.Src, debounce, onChange, logf)

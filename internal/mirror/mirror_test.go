@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"syncer/internal/scan"
+	"syncer/internal/store"
 )
 
 func TestPlanCopiesMissingAndChanged(t *testing.T) {
@@ -131,7 +133,7 @@ func TestSyncEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		actions, _ := Plan(s, d, deleteExtra)
-		res := Apply(srcRoot, dstRoot, actions, func(string, ...any) {})
+		res := Apply(context.Background(), store.NewLocal(srcRoot), store.NewLocal(dstRoot), actions, func(string, ...any) {})
 		if len(res.Errors) > 0 {
 			t.Fatalf("errores al aplicar: %v", res.Errors)
 		}

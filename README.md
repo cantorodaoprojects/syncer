@@ -3,9 +3,11 @@
 Sincronizador de carpetas en tiempo real, al estilo de Dropbox o Google Drive, pero **local**:
 mantiene una carpeta de destino como reflejo de una carpeta de origen dentro del mismo equipo.
 
-> **Estado: en desarrollo.** Hoy sincroniza carpetas del mismo equipo en un solo sentido
-> (origen → destino). Está probado en Windows; en Linux compila y tiene los tests, pero aún
-> no se ha probado a mano. Más adelante: sincronización bidireccional, otros equipos de la red y la nube.
+> **Estado: en desarrollo.** La versión 1 (rama `master`, etiquetas `v1.x`) sincroniza carpetas del
+> mismo equipo en un solo sentido (origen → destino). Está probada en Windows; en Linux se comprueba
+> con integración continua (GitHub Actions), pero no se ha probado a mano.
+> La versión 2 (rama `v2`) trabaja en: papelera para los archivos borrados, sincronización bidireccional,
+> gestión de conflictos y nube mediante WebDAV. Su diseño está en [docs/v2-diseno.md](docs/v2-diseno.md).
 
 ## Qué hace
 
@@ -119,10 +121,12 @@ con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al
 ```
 cmd/syncer        línea de comandos
 cmd/syncerd       aplicación en segundo plano
+cmd/davprobe      herramienta de desarrollo: comprueba qué soporta un servidor WebDAV
 internal/
   scan            inventario de un directorio
+  store           interfaz de almacenamiento (hoy: carpeta local) y su batería de pruebas
   mirror          qué copiar/borrar para que el destino refleje el origen
-  filecopy        copia segura (fichero temporal + renombrado)
+  filecopy        escritura atómica (fichero temporal + renombrado)
   watch           vigilancia de cambios (API nativa en Windows, fsnotify en el resto)
   ignore          patrones de exclusión
   config          fichero de configuración y su validación
@@ -150,7 +154,17 @@ Para comprobar que el código de Linux compila desde Windows:
 $env:GOOS="linux"; go vet ./...; Remove-Item Env:GOOS
 ```
 
-Las decisiones de diseño y la hoja de ruta están en [PROJECT.md](PROJECT.md).
+Cada subida a `master` o `v2` y cada pull request ejecutan `go build`, `go vet` y `go test` en Linux y Windows
+(`.github/workflows/ci.yml`).
+
+Las decisiones de diseño y la hoja de ruta están en [PROJECT.md](PROJECT.md), y el diseño de la versión 2 en
+[docs/v2-diseno.md](docs/v2-diseno.md).
+
+## Ramas y versiones
+
+- `master`: la versión 1, estable. Solo recibe arreglos.
+- `v2`: la versión 2 en desarrollo.
+- `feat/*`: ramas cortas para cada pieza de la v2; salen de `v2` y vuelven a ella mediante pull request.
 
 ## Licencia
 

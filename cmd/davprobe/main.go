@@ -511,7 +511,7 @@ func (p *prober) tests(probe string, bigMiB int) {
 	// --- Renombrar (para subir a temporal y renombrar al final).
 	if put("t.tmp", "contenido") {
 		r, err = c.do("MOVE", file("t.tmp"), map[string]string{"Destination": file("t.txt"), "Overwrite": "F"}, nil)
-		if err != nil || r.Status != 201 {
+		if err != nil || (r.Status != 201 && r.Status != 204) {
 			report(stFail, "MOVE (renombrar)", "%s", statusOrErr(r, err))
 			p.sum("Renombrar con MOVE", "no")
 		} else {
@@ -532,8 +532,8 @@ func (p *prober) tests(probe string, bigMiB int) {
 			switch {
 			case err != nil:
 				report(stFail, "MOVE con Overwrite: F", "%v", err)
-			case r.Status == 412:
-				report(stOK, "MOVE con Overwrite: F", "rechazado con 412 al existir el destino")
+			case r.Status == 412 || r.Status == 403:
+				report(stOK, "MOVE con Overwrite: F", "rechazado (HTTP %d) al existir el destino", r.Status)
 				p.sum("MOVE respeta Overwrite: F", "sí")
 				r, err = c.do("MOVE", file("t2.tmp"), map[string]string{"Destination": file("t.txt"), "Overwrite": "T"}, nil)
 				if g, gerr := c.do("GET", file("t.txt"), nil, nil); is2xx(r, err) && gerr == nil && string(g.Body) == "otro" {
