@@ -14,6 +14,7 @@ import (
 
 	"syncer/internal/config"
 	"syncer/internal/engine"
+	"syncer/internal/trash"
 	"syncer/internal/watch"
 )
 
@@ -314,4 +315,64 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 		case <-time.After(retryDelay):
 		}
 	}
+}
+
+// ---------------------------------------------------------------- papelera
+
+func (m *Manager) jobFor(pair string) (engine.Job, error) {
+	cfg := m.Config()
+	for _, p := range cfg.Pairs {
+		if key(p.Name) == key(pair) {
+			return engine.NewJob(p, cfg.Ignore)
+		}
+	}
+	return engine.Job{}, fmt.Errorf("no existe la carpeta %q", pair)
+}
+
+// TrashList lista lo que hay en la papelera del destino de un par.
+func (m *Manager) TrashList(ctx context.Context, pair string) ([]trash.Item, error) {
+	j, err := m.jobFor(pair)
+	if err != nil {
+		return nil, err
+	}
+	return trash.List(ctx, j.DstStore())
+}
+
+// TrashRestore devuelve un elemento de la papelera a la carpeta de ORIGEN del
+// par (el destino es la copia; lo que quieres recuperar es tu archivo), y la
+// siguiente sincronización lo copia de vuelta. Devuelve la ruta en la que quedó.
+func (m *Manager) TrashRestore(ctx context.Context, pair, id string) (string, error) {
+	j, err := m.jobFor(pair)
+	if err != nil {
+		return "", err
+	}
+	items, err := trash.List(ctx, j.DstStore())
+	if err != nil {
+		return "", err
+	}
+	for _, it := range items {
+		if it.ID != id {
+			continue
+		}
+		restored, err := trash.Restore(ctx, j.DstStore(), j.SrcStore(), it)
+		if err != nil {
+			return "", err
+		}
+		m.logf("[%s] Restaurado %s como %s", j.Name, it.Path, restored)
+		return restored, nil
+	}
+	return "", fmt.Errorf("ese elemento ya no está en la papelera")
+}
+
+// TrashEmpty vacía la papelera del destino de un par y devuelve cuántas entradas había.
+func (m *Manager) TrashEmpty(ctx context.Context, pair string) (int, error) {
+	j, err := m.jobFor(pair)
+	if err != nil {
+		return 0, err
+	}
+	n, err := trash.Clear(ctx, j.DstStore())
+	if err == nil {
+		m.logf("[%s] Papelera vaciada (%d entradas)", j.Name, n)
+	}
+	return n, err
 }

@@ -80,6 +80,19 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
     <p id="empty" class="hint" hidden>Todavía no hay ninguna carpeta. Pulsa «Añadir carpeta» para empezar.</p>
   </section>
 
+  <section id="trashSection" hidden>
+    <div class="row">
+      <h2>Papelera</h2>
+      <span class="spacer"></span>
+      <select id="trashPair" aria-label="Carpeta"></select>
+      <button id="trashEmpty" class="ghost danger">Vaciar</button>
+    </div>
+    <p class="hint">Aquí van los archivos que se borran o se sobrescriben en la carpeta de destino.
+      «Restaurar» los devuelve a la carpeta de origen; la siguiente sincronización los copia de nuevo al destino.</p>
+    <div id="trashList"></div>
+    <p id="trashNone" class="hint" hidden>La papelera de esta carpeta está vacía.</p>
+  </section>
+
   <section>
     <h2>Ajustes generales</h2>
     <label for="globalIgnore">Patrones que se ignoran en todas las carpetas
@@ -88,6 +101,14 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
     <label for="debounce">Espera antes de sincronizar, en milisegundos
       <span class="hint">(agrupa ráfagas de cambios; entre 50 y 60000)</span></label>
     <input id="debounce" type="number" min="50" max="60000" step="50">
+    <label class="check" style="margin-top:14px">
+      <input id="trashEnabled" type="checkbox">
+      <span>Guardar en una papelera lo que se borre o se sobrescriba en el destino</span>
+    </label>
+    <label for="trashDays">Días que se conserva <span class="hint">(0 = sin límite)</span></label>
+    <input id="trashDays" type="number" min="0" max="3650">
+    <label for="trashMB">Tamaño máximo de la papelera por carpeta, en MB <span class="hint">(0 = sin límite)</span></label>
+    <input id="trashMB" type="number" min="0">
     <div class="actions"><button id="saveGeneral" class="primary">Guardar ajustes</button></div>
   </section>
 </main>
@@ -226,6 +247,10 @@ function renderPairs() {
 function renderSettings() {
   $('globalIgnore').value = (config.ignore || []).join('\n');
   $('debounce').value = config.debounce_ms;
+  const t = config.trash || { enabled: true, retention_days: 30, max_size_mb: 5120 };
+  $('trashEnabled').checked = !!t.enabled;
+  $('trashDays').value = t.retention_days;
+  $('trashMB').value = t.max_size_mb;
 }
 
 async function refreshStatus() {
@@ -238,12 +263,16 @@ async function load() {
   config = await api('GET', '/api/config');
   await refreshStatus();
   renderSettings();
+  renderTrashPairs();
+  await loadTrash();
 }
 
 async function saveConfig(next) {
   config = await api('PUT', '/api/config', next);
   renderSettings();
   await refreshStatus();
+  renderTrashPairs();
+  loadTrash().catch(() => {});
 }
 
 function editPair(i) {
@@ -306,6 +335,11 @@ $('saveGeneral').addEventListener('click', async () => {
   const next = structuredClone(config);
   next.ignore = lines($('globalIgnore').value);
   next.debounce_ms = parseInt($('debounce').value, 10) || 0;
+  next.trash = {
+    enabled: $('trashEnabled').checked,
+    retention_days: parseInt($('trashDays').value, 10) || 0,
+    max_size_mb: parseInt($('trashMB').value, 10) || 0,
+  };
   try {
     await saveConfig(next);
     toast('Ajustes guardados');
@@ -324,10 +358,76 @@ $('toggle').addEventListener('click', async () => {
   }
 });
 
+// ---------------------------------------------------------------- papelera
+
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+function renderTrashPairs() {
+  const sel = $('trashPair');
+  const current = sel.value;
+  sel.replaceChildren();
+  config.pairs.forEach((p) => sel.append(el('option', { value: p.name }, p.name)));
+  if (config.pairs.some((p) => p.name === current)) sel.value = current;
+  $('trashSection').hidden = config.pairs.length === 0;
+}
+
+async function loadTrash() {
+  const pair = $('trashPair').value;
+  const box = $('trashList');
+  if (!pair) { box.replaceChildren(); return; }
+
+  const data = await api('GET', '/api/trash?pair=' + encodeURIComponent(pair));
+  const items = data.items || [];
+  box.replaceChildren();
+  $('trashNone').hidden = items.length > 0;
+  $('trashEmpty').disabled = items.length === 0;
+
+  for (const it of items) {
+    const isVersion = it.kind === 'versiones';
+    box.append(el('div', { class: 'pair' },
+      el('div', { class: 'pair-head' },
+        el('strong', {}, it.path),
+        el('span', { class: 'badge ' + (isVersion ? 'warn' : 'error') }, isVersion ? 'Versión anterior' : 'Eliminado'),
+        el('span', { class: 'spacer' }),
+        el('button', { class: 'ghost', onclick: () => restoreItem(pair, it) }, 'Restaurar')),
+      el('div', { class: 'meta' }, new Date(it.deleted).toLocaleString() + ' · ' + fmtSize(it.size))));
+  }
+}
+
+async function restoreItem(pair, it) {
+  try {
+    const res = await api('POST', '/api/trash/restore', { pair, id: it.id });
+    toast('Restaurado en el origen como: ' + res.restored_as);
+    await loadTrash();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+$('trashPair').addEventListener('change', () => loadTrash().catch((e) => toast(e.message)));
+
+$('trashEmpty').addEventListener('click', async () => {
+  const pair = $('trashPair').value;
+  if (!pair || !confirm('¿Vaciar la papelera de «' + pair + '»?\nLo que contiene se borrará definitivamente.')) return;
+  try {
+    const res = await api('POST', '/api/trash/empty', { pair });
+    toast('Papelera vaciada (' + res.removed + ' elementos)');
+    await loadTrash();
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
 load().then(() => {
   setInterval(() => {
     refreshStatus().then(() => showBanner('')).catch((e) => showBanner('Sin conexión con Syncer: ' + e.message));
   }, 2000);
+  setInterval(() => { loadTrash().catch(() => {}); }, 10000);
 }).catch((e) => showBanner(e.message));
 </script>
 </body>

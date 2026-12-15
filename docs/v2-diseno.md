@@ -49,7 +49,8 @@ Interfaz `Store`: `Name`, `Capabilities`, `EnsureRoot`, `List`, `Open`, `Put`, `
 - Las rutas son relativas, con `/`, validadas con `fs.ValidPath` (más rechazo de `\` y `:` en Windows) para que un
   almacén nunca pueda salirse de su raíz.
 - `Capabilities`: `PreservesModTime`, `AtomicPut`, `Versions`.
-- Pendiente de añadir cuando haga falta: `Move` (papelera y subida atómica remota) y `Stat`.
+- Añadidos en `feat/papelera`: `Stat`, `Move` (sustituye un archivo existente; falla sobre una carpeta) y `ListDir`
+  (lista una subcarpeta sin excluir nada). `List` oculta siempre la carpeta reservada `.syncer` de la raíz.
 
 `storetest.Run` es la batería de contrato: lista vacía, carpetas anidadas, ida y vuelta de `Put`/`Open`, sobrescritura sin
 restos, borrado, inexistentes, rutas no válidas, `ignore`, nombres con caracteres especiales y cancelación (también a
@@ -113,16 +114,36 @@ Política de conflictos (por par): `conservar ambas` (por defecto), `preguntar`,
 - *Preguntar*: el conflicto queda en la tabla `conflict`, no se toca ninguna de las dos versiones y la interfaz ofrece
   mantener A, B o ambas. Se construye encima del anterior.
 
-## 8. Papelera y versiones
+## 8. Papelera y versiones — en `feat/papelera`
 
-Antes de borrar o sobrescribir un archivo, el motor lo **mueve** (renombrado dentro del mismo disco, instantáneo) a
-`<raíz>/.syncer/papelera/AAAA-MM-DD_HHMMSS/<ruta original>`; las sobrescrituras van a `.syncer/versiones/`.
+Antes de borrar o sobrescribir un archivo en un almacén, el motor lo **mueve** (un renombrado dentro del mismo almacén:
+instantáneo en local) a una carpeta reservada de ese mismo almacén:
 
-- `.syncer/` se excluye **siempre** de escaneos y vigilancia (si no, la papelera provocaría bucles).
-- Retención configurable: N días y/o tamaño máximo; limpieza periódica.
-- Restaurar desde la interfaz (lista leída de la tabla `trash`).
-- En remoto, lo mismo con `MOVE` si el servidor lo permite (ver §10).
-- **Se implementa antes que la bidireccionalidad**: con sincronización en ambos sentidos un error borraría datos en los dos lados.
+```
+.syncer/papelera/AAAAMMDD-HHMMSS/<ruta original>    archivos borrados
+.syncer/versiones/AAAAMMDD-HHMMSS/<ruta original>   versiones anteriores de archivos sobrescritos
+```
+
+La fecha (UTC) es cuándo se movió; si dos entradas de la misma ruta coinciden en el mismo segundo, la segunda lleva un
+sufijo `-2`, `-3`… Sin base de datos: la propia disposición de carpetas es el índice (la tabla `trash` del §5 pasa a ser opcional).
+
+- **Dónde:** en el lado donde ocurre la acción destructiva (en modo espejo, el destino).
+- **`.syncer/` es una carpeta reservada**: `Store.List` la oculta siempre, así que ni se sincroniza ni se borra, y no
+  puede provocar bucles. Para verla existe `Store.ListDir`.
+- **Qué se guarda:** archivos (no carpetas vacías). Si no se puede guardar en la papelera, **no se borra ni se sobrescribe**
+  (la acción falla y se informa). Si una sobrescritura falla a mitad, el archivo anterior vuelve a su sitio.
+- **Política** (global, en `config.json`, sección `trash`): activada por defecto, **30 días** y **5 GB por carpeta**; `0` =
+  sin límite. Primero se eliminan las entradas caducadas y, si aún se supera el tamaño, las más antiguas. Se limpia al
+  primer sincronizado y después como mucho una vez por hora.
+- **Restaurar** (interfaz web, sección «Papelera»): el elemento se copia a la carpeta de **origen** del par y la siguiente
+  sincronización lo vuelve a copiar al destino. Si la ruta original ya existe, o si es una versión anterior, se restaura
+  con otro nombre (`a (restaurado 20261214-103000).txt`, `a (versión 20261214-103000).txt`); nunca se pisa nada.
+- **Vaciar** borra definitivamente (pide confirmación).
+- La línea de comandos (`syncer -src … -dst …`) también usa la papelera con los valores por defecto.
+- Se implementa **antes** que la bidireccionalidad: con sincronización en ambos sentidos un error borraría datos en los dos lados.
+- Limitación conocida: en Windows, las rutas muy profundas pueden superar los 260 caracteres al añadirles
+  `.syncer/papelera/<fecha>/`.
+- En remoto servirá lo mismo sobre `MOVE` (confirmado en Scramble).
 
 ## 9. Vigilancia y bucles
 
@@ -144,11 +165,11 @@ Basic, `http://127.0.0.1:1900/`):
 | ETag de carpetas | no: la raíz devuelve siempre `0`, y no cambia si cambia algo dentro |
 | Subida condicional (`If-Match`) | **ignorada**: sobrescribe aunque el ETag sea erróneo |
 | Conservar la fecha original (`X-OC-Mtime`, `PROPPATCH`) | no: la fecha es la de subida |
-| `MOVE` | respondió 204 (la primera versión de la sonda lo interpretó mal; **repetir**); con `Overwrite: F` sobre un destino existente respondió 403 |
+| `MOVE` | **funciona** (204; confirmado en la segunda sonda); con `Overwrite: F` sobre un destino existente responde 403 (no 412) y no sobrescribe; con `Overwrite: T` reemplaza |
 | `Depth: infinity` | permitido: un solo `PROPFIND` lista todo el árbol |
 | Nombres con tildes, espacios, `& # %` | correctos |
-| Latencias | `PROPFIND` de un archivo 8 ms; listar una carpeta 483 ms; `PUT` de 4 bytes 2301 ms; `GET` 423 ms; `MKCOL` 181 ms |
-| Velocidad | subida 3,9 MiB/s; descarga 10,1 MiB/s |
+| Latencias (dos ejecuciones) | `PROPFIND` de un archivo 7–8 ms; listar una carpeta 281–483 ms; `PUT` de 4 bytes 0,9–2,3 s; `GET` ~425 ms; `MKCOL` 181–236 ms; `MOVE` 16 ms |
+| Velocidad | subida 3,9–5,0 MiB/s; descarga 9,0–10,1 MiB/s |
 
 Consecuencias para el diseño:
 
@@ -161,12 +182,12 @@ Consecuencias para el diseño:
    evaluará el bloqueo `LOCK`.
 4. **Fechas**: el servidor no las conserva, así que la fecha local va a la base de datos. Entre equipos distintos la
    fecha no es fiable; en modo bidireccional con remoto se compara por ETag/hash, no por fecha.
-5. **Subida atómica** con `PUT` a un nombre temporal y `MOVE` al final, si se confirma `MOVE`.
+5. **Subida atómica** con `PUT` a un nombre temporal y `MOVE` al final (`MOVE` confirmado).
 6. **Credenciales** fuera de `config.json`: almacén seguro del sistema (DPAPI en Windows; en Linux, `libsecret` o un
    fichero con permisos 0600). Decisión pendiente.
 7. Autenticación Basic primero (el servidor solo escucha en `127.0.0.1`); Digest más adelante si hace falta.
 
-Pendiente en una segunda versión de la sonda: repetir `MOVE`, probar `LOCK`/`UNLOCK`, propiedades personalizadas con
+Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedades personalizadas con
 `PROPPATCH` (para guardar la fecha), subidas en paralelo (¿escala?), tiempo de un listado grande (1000 archivos) y HTTPS.
 
 ## 11. Hoja de ruta por ramas
@@ -174,8 +195,8 @@ Pendiente en una segunda versión de la sonda: repetir `MOVE`, probar `LOCK`/`UN
 | Rama | Contenido | Estado |
 |---|---|---|
 | (v2) | Sonda de WebDAV | hecha |
-| `feat/almacen-abstracto` | `Store` + `Local` + `storetest`, contexto en el motor, `WriteAtomic` | **en curso** |
-| `feat/papelera` | `.syncer/`, retención, restaurar; añade `Move` a `Store` | pendiente |
+| `feat/almacen-abstracto` | `Store` + `Local` + `storetest`, contexto en el motor, `WriteAtomic` | hecha |
+| `feat/papelera` | `.syncer/`, retención, restaurar; añade `Stat`, `Move` y `ListDir` a `Store` | **en curso** |
 | `feat/estado-sqlite` | esquema, migraciones, tabla `base` | pendiente |
 | `feat/motor-v2` | planificador a tres bandas puro, modos, conflictos «conservar ambas» | pendiente |
 | `feat/bidireccional` | vigilar ambos lados, evitar bucles | pendiente |

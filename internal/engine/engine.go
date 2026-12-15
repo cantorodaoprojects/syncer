@@ -16,6 +16,7 @@ import (
 	"syncer/internal/mirror"
 	"syncer/internal/scan"
 	"syncer/internal/store"
+	"syncer/internal/trash"
 	"syncer/internal/watch"
 )
 
@@ -32,6 +33,38 @@ type Job struct {
 	ignore   *ignore.Matcher
 	srcStore store.Store
 	dstStore store.Store
+
+	trashOn     bool
+	trashPolicy trash.Policy
+	trashState  *purgeState
+}
+
+// purgeState recuerda cuándo se limpió la papelera por última vez. Es un
+// puntero para que lo compartan todas las copias del Job.
+type purgeState struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+// WithTrash devuelve una copia del trabajo que guarda en la papelera del destino
+// lo que borre o sobrescriba, y la limpia según la política indicada.
+func (j Job) WithTrash(p trash.Policy) Job {
+	j.trashOn = true
+	j.trashPolicy = p
+	j.trashState = &purgeState{}
+	return j
+}
+
+// SrcStore y DstStore dan acceso a los almacenes del par (por ejemplo, para la papelera).
+func (j Job) SrcStore() store.Store { return j.srcStore }
+func (j Job) DstStore() store.Store { return j.dstStore }
+
+// TrashPolicy convierte la configuración de la papelera en una política de limpieza.
+func TrashPolicy(c config.TrashConfig) trash.Policy {
+	return trash.Policy{
+		MaxAge:   time.Duration(c.RetentionDays) * 24 * time.Hour,
+		MaxBytes: int64(c.MaxSizeMB) << 20,
+	}
 }
 
 // NewJob prepara un par combinando los patrones globales con los del par.
@@ -58,6 +91,7 @@ func NewJob(p config.Pair, globalIgnore []string) (Job, error) {
 // JobsFromConfig crea los trabajos de todos los pares que no estén pausados.
 func JobsFromConfig(cfg config.Config) ([]Job, error) {
 	var jobs []Job
+	ts := cfg.TrashSettings()
 	for _, p := range cfg.Pairs {
 		if p.Paused {
 			continue
@@ -65,6 +99,9 @@ func JobsFromConfig(cfg config.Config) ([]Job, error) {
 		j, err := NewJob(p, cfg.Ignore)
 		if err != nil {
 			return nil, fmt.Errorf("par %q: %w", p.Name, err)
+		}
+		if ts.Enabled {
+			j = j.WithTrash(TrashPolicy(ts))
 		}
 		jobs = append(jobs, j)
 	}
@@ -82,6 +119,7 @@ func (j Job) SyncOnce(ctx context.Context, dryRun bool, logf Logf) (int, error) 
 		if err := j.dstStore.EnsureRoot(ctx); err != nil {
 			return 0, err
 		}
+		defer j.maybePurge(ctx, logf)
 	}
 
 	srcScan, err := j.srcStore.List(ctx, j.ignore.Match)
@@ -113,7 +151,7 @@ func (j Job) SyncOnce(ctx context.Context, dryRun bool, logf Logf) (int, error) 
 		return len(actions), nil
 	}
 
-	res := mirror.Apply(ctx, j.srcStore, j.dstStore, actions, logf)
+	res := mirror.Apply(ctx, j.srcStore, j.dstStore, actions, mirror.Options{Trash: j.trashOn}, logf)
 	if err := ctx.Err(); err != nil {
 		logf("Sincronización interrumpida")
 		return len(actions), err
@@ -124,6 +162,32 @@ func (j Job) SyncOnce(ctx context.Context, dryRun bool, logf Logf) (int, error) 
 		return len(actions), fmt.Errorf("%d acciones han fallado", len(res.Errors))
 	}
 	return len(actions), nil
+}
+
+// maybePurge limpia la papelera del destino si hace más de una hora de la
+// última vez (la primera sincronización siempre la limpia).
+func (j Job) maybePurge(ctx context.Context, logf Logf) {
+	if !j.trashOn || j.trashState == nil || ctx.Err() != nil {
+		return
+	}
+	st := j.trashState
+	st.mu.Lock()
+	due := time.Since(st.last) > time.Hour
+	if due {
+		st.last = time.Now()
+	}
+	st.mu.Unlock()
+	if !due {
+		return
+	}
+
+	n, err := trash.Purge(ctx, j.dstStore, j.trashPolicy, time.Now())
+	switch {
+	case err != nil && ctx.Err() == nil:
+		logf("AVISO: no se pudo limpiar la papelera: %v", err)
+	case n > 0:
+		logf("Papelera: %d entradas antiguas eliminadas", n)
+	}
 }
 
 // Watch sincroniza una vez y después vigila el origen hasta que ctx se cancele.

@@ -15,6 +15,8 @@ mantiene una carpeta de destino como reflejo de una carpeta de origen dentro del
 - Varias parejas origen → destino a la vez, cada una con sus opciones.
 - Copias seguras: se escribe en un fichero temporal y se renombra al final, así que nunca queda un archivo a medias.
 - Borrado opcional: por defecto el destino **conserva** lo que borres en el origen; se puede activar por carpeta.
+- **Papelera:** lo que se borra o se sobrescribe en el destino no se pierde. Se guarda en `.syncer/papelera` (archivos
+  borrados) o `.syncer/versiones` (versiones anteriores), 30 días y 5 GB por carpeta por defecto, y se restaura desde la interfaz.
 - Patrones de exclusión (`*.tmp`, `node_modules/`…), globales y por carpeta. Por defecto ignora ficheros de bloqueo de Office, `Thumbs.db`, etc.
 - Funciona en segundo plano con **icono en la bandeja del sistema** (estado, pausar/reanudar, abrir, salir) y una **interfaz local** para gestionar las carpetas.
 - Arranque automático al iniciar sesión, log con rotación y una sola instancia a la vez.
@@ -92,6 +94,7 @@ La configuración se edita desde la interfaz, pero es un JSON sencillo:
   "version": 1,
   "debounce_ms": 500,
   "ignore": ["~$*", "*.tmp", "Thumbs.db", "desktop.ini", ".DS_Store"],
+  "trash": { "enabled": true, "retention_days": 30, "max_size_mb": 5120 },
   "pairs": [
     {
       "name": "fotos",
@@ -111,6 +114,8 @@ con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al
 
 ## Limitaciones conocidas
 
+- `.syncer` es una carpeta reservada de cada destino: no se sincroniza ni se puede usar para tus archivos.
+
 - Solo un sentido (origen → destino): los cambios hechos en el destino no vuelven al origen.
 - Mientras `syncerd` vigila una carpeta, esa carpeta raíz no se puede borrar ni renombrar (las de dentro, sí).
 - Tras un cambio en el origen se vuelve a comparar todo el árbol; en carpetas enormes será lento. Se optimizará más adelante.
@@ -125,6 +130,7 @@ cmd/davprobe      herramienta de desarrollo: comprueba qué soporta un servidor 
 internal/
   scan            inventario de un directorio
   store           interfaz de almacenamiento (hoy: carpeta local) y su batería de pruebas
+  trash           papelera y versiones anteriores
   mirror          qué copiar/borrar para que el destino refleje el origen
   filecopy        escritura atómica (fichero temporal + renombrado)
   watch           vigilancia de cambios (API nativa en Windows, fsnotify en el resto)

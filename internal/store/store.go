@@ -8,6 +8,7 @@
 //     "." ni ".." ni "/" inicial o final (las que no cumplan dan error).
 //   - Las operaciones respetan la cancelación de ctx.
 //   - Lo que no existe da un error que cumple errors.Is(err, fs.ErrNotExist).
+//   - List oculta siempre la carpeta reservada ReservedDir de la raíz.
 package store
 
 import (
@@ -16,6 +17,10 @@ import (
 
 	"syncer/internal/scan"
 )
+
+// ReservedDir es la carpeta de datos propios de syncer en la raíz de un almacén.
+// List nunca la incluye; para verla hay que usar ListDir.
+const ReservedDir = scan.ReservedDir
 
 // Entry describe un archivo o carpeta del almacén.
 type Entry = scan.Entry
@@ -66,4 +71,19 @@ type Store interface {
 
 	// Delete borra un archivo o una carpeta vacía. Si no existe, no es un error.
 	Delete(ctx context.Context, path string) error
+
+	// Stat devuelve los metadatos de un archivo o carpeta. Si no existe, el
+	// error cumple errors.Is(err, fs.ErrNotExist).
+	Stat(ctx context.Context, path string) (Entry, error)
+
+	// Move renombra un archivo o carpeta dentro del almacén, creando las
+	// carpetas que falten en el destino. Si "to" ya es un archivo, lo sustituye;
+	// si es una carpeta, da error. Si "from" no existe, fs.ErrNotExist (y no
+	// deja carpetas vacías por el camino).
+	Move(ctx context.Context, from, to string) error
+
+	// ListDir lista el contenido de una subcarpeta, con rutas relativas a ella
+	// y sin excluir nada (a diferencia de List, que oculta siempre ReservedDir).
+	// Si la subcarpeta no existe, fs.ErrNotExist.
+	ListDir(ctx context.Context, dir string) (map[string]Entry, error)
 }

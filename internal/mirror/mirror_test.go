@@ -2,6 +2,8 @@ package mirror
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +12,7 @@ import (
 
 	"syncer/internal/scan"
 	"syncer/internal/store"
+	"syncer/internal/trash"
 )
 
 func TestPlanCopiesMissingAndChanged(t *testing.T) {
@@ -133,7 +136,7 @@ func TestSyncEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		actions, _ := Plan(s, d, deleteExtra)
-		res := Apply(context.Background(), store.NewLocal(srcRoot), store.NewLocal(dstRoot), actions, func(string, ...any) {})
+		res := Apply(context.Background(), store.NewLocal(srcRoot), store.NewLocal(dstRoot), actions, Options{}, func(string, ...any) {})
 		if len(res.Errors) > 0 {
 			t.Fatalf("errores al aplicar: %v", res.Errors)
 		}
@@ -179,5 +182,122 @@ func TestSyncEndToEnd(t *testing.T) {
 	syncOnce(true)
 	if _, err := os.Stat(filepath.Join(dstRoot, "sub", "b.txt")); !os.IsNotExist(err) {
 		t.Errorf("sub/b.txt debería haberse borrado del destino, err = %v", err)
+	}
+}
+
+// ---------------------------------------------------------------- papelera
+
+func noLog(string, ...any) {}
+
+func trashOpts() Options {
+	now := time.Date(2026, 12, 14, 10, 30, 0, 0, time.UTC)
+	return Options{Trash: true, Now: func() time.Time { return now }}
+}
+
+func TestApplyMovesDeletedFilesToTrash(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	write(t, dstRoot, "old/x.txt", "hola")
+	dst := store.NewLocal(dstRoot)
+
+	actions := []Action{{Delete, "old/x.txt"}, {Delete, "old"}}
+	res := Apply(context.Background(), store.NewLocal(srcRoot), dst, actions, trashOpts(), noLog)
+	if len(res.Errors) > 0 {
+		t.Fatalf("errores: %v", res.Errors)
+	}
+
+	items, err := trash.List(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Path != "old/x.txt" || items[0].Kind != trash.KindDeleted {
+		t.Fatalf("papelera inesperada: %+v", items)
+	}
+	if got := read(t, dstRoot, ".syncer/"+items[0].ID); got != "hola" {
+		t.Errorf("contenido en la papelera = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dstRoot, "old")); !os.IsNotExist(err) {
+		t.Errorf("la carpeta vacía debería haberse borrado, err = %v", err)
+	}
+}
+
+func TestApplyKeepsPreviousVersionOnOverwrite(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	write(t, srcRoot, "a.txt", "nuevo")
+	write(t, dstRoot, "a.txt", "viejo")
+	dst := store.NewLocal(dstRoot)
+
+	res := Apply(context.Background(), store.NewLocal(srcRoot), dst, []Action{{CopyFile, "a.txt"}}, trashOpts(), noLog)
+	if len(res.Errors) > 0 {
+		t.Fatalf("errores: %v", res.Errors)
+	}
+	if got := read(t, dstRoot, "a.txt"); got != "nuevo" {
+		t.Errorf("a.txt = %q, quería %q", got, "nuevo")
+	}
+
+	items, err := trash.List(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Kind != trash.KindVersions || items[0].Path != "a.txt" {
+		t.Fatalf("papelera inesperada: %+v", items)
+	}
+	if got := read(t, dstRoot, ".syncer/"+items[0].ID); got != "viejo" {
+		t.Errorf("la versión anterior = %q, quería %q", got, "viejo")
+	}
+}
+
+func TestApplyWithoutTrashDeletesForGood(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	write(t, dstRoot, "x.txt", "hola")
+	dst := store.NewLocal(dstRoot)
+
+	Apply(context.Background(), store.NewLocal(srcRoot), dst, []Action{{Delete, "x.txt"}}, Options{}, noLog)
+	if _, err := os.Stat(filepath.Join(dstRoot, ".syncer")); !os.IsNotExist(err) {
+		t.Errorf("sin papelera no debería crearse .syncer, err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dstRoot, "x.txt")); !os.IsNotExist(err) {
+		t.Errorf("x.txt debería haberse borrado, err = %v", err)
+	}
+}
+
+func TestApplyDoesNotTouchDestinationWhenSourceIsMissing(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	write(t, dstRoot, "a.txt", "viejo") // el origen no tiene a.txt
+	dst := store.NewLocal(dstRoot)
+
+	res := Apply(context.Background(), store.NewLocal(srcRoot), dst, []Action{{CopyFile, "a.txt"}}, trashOpts(), noLog)
+	if len(res.Errors) != 1 {
+		t.Fatalf("debería haber 1 error, hay %v", res.Errors)
+	}
+	if got := read(t, dstRoot, "a.txt"); got != "viejo" {
+		t.Errorf("a.txt = %q, no debería haberse tocado", got)
+	}
+	if items, _ := trash.List(context.Background(), dst); len(items) != 0 {
+		t.Errorf("no debería haber nada en la papelera: %+v", items)
+	}
+}
+
+// failingPut es un almacén cuyas escrituras siempre fallan.
+type failingPut struct{ store.Store }
+
+func (failingPut) Put(context.Context, string, io.Reader, store.Entry) (store.Entry, error) {
+	return store.Entry{}, errors.New("disco lleno")
+}
+
+func TestApplyRestoresPreviousVersionWhenWriteFails(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	write(t, srcRoot, "a.txt", "nuevo")
+	write(t, dstRoot, "a.txt", "viejo")
+	dst := failingPut{store.NewLocal(dstRoot)}
+
+	res := Apply(context.Background(), store.NewLocal(srcRoot), dst, []Action{{CopyFile, "a.txt"}}, trashOpts(), noLog)
+	if len(res.Errors) != 1 {
+		t.Fatalf("debería haber 1 error, hay %v", res.Errors)
+	}
+	if got := read(t, dstRoot, "a.txt"); got != "viejo" {
+		t.Errorf("a.txt = %q: el archivo anterior debería haberse devuelto a su sitio", got)
+	}
+	if items, _ := trash.List(context.Background(), store.NewLocal(dstRoot)); len(items) != 0 {
+		t.Errorf("la versión devuelta ya no debería estar en la papelera: %+v", items)
 	}
 }

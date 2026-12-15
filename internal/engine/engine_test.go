@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"syncer/internal/config"
+	"syncer/internal/store"
+	"syncer/internal/trash"
 )
 
 func write(t *testing.T, root, rel, content string) {
@@ -155,5 +157,99 @@ func TestSyncOnceStopsWhenCanceled(t *testing.T) {
 	}
 	if exists(dst, "a.txt") {
 		t.Error("con el contexto cancelado no debería copiarse nada")
+	}
+}
+
+func TestSyncOnceMovesDeletedFilesToTrashAndStaysIdle(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, src, "a.txt", "uno")
+	write(t, dst, "extra.txt", "sobra")
+
+	job, err := NewJob(config.Pair{Name: "t", Source: src, Destination: dst, Delete: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = job.WithTrash(trash.Policy{})
+
+	if _, err := job.SyncOnce(context.Background(), false, noLog); err != nil {
+		t.Fatal(err)
+	}
+	if exists(dst, "extra.txt") {
+		t.Error("extra.txt debería haberse movido a la papelera")
+	}
+	items, err := trash.List(context.Background(), store.NewLocal(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Path != "extra.txt" || items[0].Kind != trash.KindDeleted {
+		t.Fatalf("papelera inesperada: %+v", items)
+	}
+
+	// La papelera no cuenta como contenido: una segunda pasada no hace nada.
+	n, err := job.SyncOnce(context.Background(), false, noLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("la segunda sincronización debería estar vacía, planificó %d acciones", n)
+	}
+}
+
+func TestSyncOnceKeepsPreviousVersionInTrash(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, src, "a.txt", "contenido nuevo y más largo")
+	write(t, dst, "a.txt", "viejo")
+
+	job, err := NewJob(config.Pair{Name: "t", Source: src, Destination: dst}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = job.WithTrash(trash.Policy{})
+	if _, err := job.SyncOnce(context.Background(), false, noLog); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(dst, "a.txt"))
+	if err != nil || string(got) != "contenido nuevo y más largo" {
+		t.Fatalf("a.txt = %q, %v", got, err)
+	}
+	items, err := trash.List(context.Background(), store.NewLocal(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Kind != trash.KindVersions {
+		t.Fatalf("papelera inesperada: %+v", items)
+	}
+	old, err := os.ReadFile(filepath.Join(dst, ".syncer", filepath.FromSlash(items[0].ID)))
+	if err != nil || string(old) != "viejo" {
+		t.Errorf("la versión anterior = %q, %v", old, err)
+	}
+}
+
+func TestJobsFromConfigUsesTrashSettings(t *testing.T) {
+	base := t.TempDir()
+	pair := config.Pair{Name: "p", Source: filepath.Join(base, "o"), Destination: filepath.Join(base, "d")}
+
+	cfg := config.Default()
+	cfg.Pairs = []config.Pair{pair}
+	jobs, err := JobsFromConfig(cfg)
+	if err != nil || len(jobs) != 1 || !jobs[0].trashOn {
+		t.Fatalf("por defecto la papelera debería estar activa: %v, %+v", err, jobs)
+	}
+
+	cfg.Trash = &config.TrashConfig{Enabled: false}
+	jobs, err = JobsFromConfig(cfg)
+	if err != nil || len(jobs) != 1 || jobs[0].trashOn {
+		t.Fatalf("con la papelera desactivada no debería usarse: %v, %+v", err, jobs)
+	}
+}
+
+func TestTrashPolicyFromConfig(t *testing.T) {
+	p := TrashPolicy(config.TrashConfig{Enabled: true, RetentionDays: 2, MaxSizeMB: 3})
+	if p.MaxAge != 48*time.Hour || p.MaxBytes != 3<<20 {
+		t.Errorf("política = %+v", p)
+	}
+	if p := TrashPolicy(config.TrashConfig{}); p.MaxAge != 0 || p.MaxBytes != 0 {
+		t.Errorf("con ceros no debería haber límites: %+v", p)
 	}
 }

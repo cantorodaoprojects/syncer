@@ -39,6 +39,10 @@ func Run(t *testing.T, newStore Factory) {
 		{"List respeta ignore", testListIgnore},
 		{"nombres con caracteres especiales", testSpecialNames},
 		{"contexto cancelado", testCanceledContext},
+		{"Stat", testStat},
+		{"Move", testMove},
+		{"ListDir", testListDir},
+		{"List oculta la carpeta reservada .syncer", testReservedDirHidden},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -294,5 +298,123 @@ func testCanceledContext(t *testing.T, s store.Store) {
 	}
 	if n := len(list(t, s, nil)); n != 0 {
 		t.Errorf("tras cancelar no debería haber entradas, hay %d", n)
+	}
+}
+
+func testStat(t *testing.T, s store.Store) {
+	put(t, s, "d/a.txt", "hola")
+
+	e, err := s.Stat(bg, "d/a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.IsDir || e.Size != 4 {
+		t.Errorf("Stat de un archivo: %+v", e)
+	}
+	if e, err := s.Stat(bg, "d"); err != nil || !e.IsDir {
+		t.Errorf("Stat de una carpeta: %+v, %v", e, err)
+	}
+	if _, err := s.Stat(bg, "nada"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat de algo inexistente: err = %v, quería fs.ErrNotExist", err)
+	}
+	if _, err := s.Stat(bg, "../x"); err == nil {
+		t.Error("Stat de una ruta no válida debería fallar")
+	}
+}
+
+func testMove(t *testing.T, s store.Store) {
+	put(t, s, "a.txt", "uno")
+	if err := s.Move(bg, "a.txt", "sub/dir/b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, s, "sub/dir/b.txt"); got != "uno" {
+		t.Errorf("contenido tras mover = %q", got)
+	}
+	if _, err := s.Stat(bg, "a.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("el origen debería haber desaparecido, err = %v", err)
+	}
+
+	// Sustituye un archivo que ya existe.
+	put(t, s, "c.txt", "nuevo")
+	if err := s.Move(bg, "c.txt", "sub/dir/b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, s, "sub/dir/b.txt"); got != "nuevo" {
+		t.Errorf("tras sustituir = %q, quería %q", got, "nuevo")
+	}
+
+	// Un origen inexistente falla sin dejar carpetas por el camino.
+	err := s.Move(bg, "no-existe.txt", "carpeta-nueva/x.txt")
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("origen inexistente: err = %v, quería fs.ErrNotExist", err)
+	}
+	if _, ok := list(t, s, nil)["carpeta-nueva"]; ok {
+		t.Error("un Move fallido no debe dejar carpetas creadas")
+	}
+
+	// Mover un archivo sobre una carpeta da error.
+	if err := s.Mkdir(bg, "dd"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, "e.txt", "x")
+	if err := s.Move(bg, "e.txt", "dd"); err == nil {
+		t.Error("mover un archivo sobre una carpeta debería fallar")
+	}
+
+	// Rutas no válidas.
+	if err := s.Move(bg, "../x", "y.txt"); err == nil {
+		t.Error("origen no válido debería fallar")
+	}
+	if err := s.Move(bg, "e.txt", "/abs"); err == nil {
+		t.Error("destino no válido debería fallar")
+	}
+}
+
+func testListDir(t *testing.T, s store.Store) {
+	put(t, s, "p/q/a.txt", "1")
+	put(t, s, "p/b.txt", "2")
+	put(t, s, "otro.txt", "3")
+
+	got, err := s.ListDir(bg, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"q", "q/a.txt", "b.txt"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("falta %q en el listado de p: %v", want, got)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("hay %d entradas, quería 3: %v", len(got), got)
+	}
+
+	if _, err := s.ListDir(bg, "no-existe"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ListDir de algo inexistente: err = %v", err)
+	}
+	if _, err := s.ListDir(bg, "../x"); err == nil {
+		t.Error("ListDir de una ruta no válida debería fallar")
+	}
+}
+
+func testReservedDirHidden(t *testing.T, s store.Store) {
+	put(t, s, ".syncer/papelera/x.txt", "dentro")
+	put(t, s, "visible.txt", "fuera")
+
+	got := list(t, s, nil)
+	for k := range got {
+		if k == ".syncer" || strings.HasPrefix(k, ".syncer/") {
+			t.Errorf("List no debería incluir %q", k)
+		}
+	}
+	if _, ok := got["visible.txt"]; !ok || len(got) != 1 {
+		t.Errorf("List debería tener solo visible.txt: %v", got)
+	}
+
+	sub, err := s.ListDir(bg, ".syncer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sub["papelera/x.txt"]; !ok {
+		t.Errorf("ListDir(.syncer) debería ver papelera/x.txt: %v", sub)
 	}
 }
