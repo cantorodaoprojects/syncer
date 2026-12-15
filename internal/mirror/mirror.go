@@ -180,6 +180,7 @@ func Apply(ctx context.Context, src, dst store.Store, actions []Action, opts Opt
 		}
 
 		var err error
+		note := ""
 		switch a.Kind {
 		case MakeDir:
 			err = dst.Mkdir(ctx, a.Path)
@@ -187,14 +188,22 @@ func Apply(ctx context.Context, src, dst store.Store, actions []Action, opts Opt
 				res.Created++
 			}
 		case CopyFile:
-			err = copyFile(ctx, src, dst, a.Path, opts, now)
+			var kept bool
+			kept, err = copyFile(ctx, src, dst, a.Path, opts, now)
 			if err == nil {
 				res.Copied++
+				if kept {
+					note = " (versión anterior guardada en la papelera)"
+				}
 			}
 		case Delete:
-			err = deleteEntry(ctx, dst, a.Path, opts, now)
+			var trashed bool
+			trashed, err = deleteEntry(ctx, dst, a.Path, opts, now)
 			if err == nil {
 				res.Deleted++
+				if trashed {
+					note = " (a la papelera)"
+				}
 			}
 		}
 
@@ -203,7 +212,7 @@ func Apply(ctx context.Context, src, dst store.Store, actions []Action, opts Opt
 			logf("ERROR %s %s: %v", a.Kind, a.Path, err)
 			continue
 		}
-		logf("%s %s", a.Kind, a.Path)
+		logf("%s %s%s", a.Kind, a.Path, note)
 	}
 	return res
 }
@@ -211,11 +220,11 @@ func Apply(ctx context.Context, src, dst store.Store, actions []Action, opts Opt
 // copyFile lee un archivo de src y lo escribe en dst. Los metadatos (tamaño,
 // fecha) son los del archivo realmente abierto, no los del último listado.
 // Con papelera, la versión anterior se aparta antes de escribir y se devuelve a
-// su sitio si la escritura falla.
-func copyFile(ctx context.Context, src, dst store.Store, p string, opts Options, now time.Time) error {
+// su sitio si la escritura falla. Devuelve true si guardó una versión anterior.
+func copyFile(ctx context.Context, src, dst store.Store, p string, opts Options, now time.Time) (bool, error) {
 	rc, meta, err := src.Open(ctx, p) // si el origen falla, todavía no hemos tocado nada
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rc.Close()
 
@@ -224,7 +233,7 @@ func copyFile(ctx context.Context, src, dst store.Store, p string, opts Options,
 		if e, err := dst.Stat(ctx, p); err == nil && !e.IsDir {
 			backup, err = trash.Move(ctx, dst, trash.KindVersions, p, now)
 			if err != nil {
-				return fmt.Errorf("guardando la versión anterior: %w", err)
+				return false, fmt.Errorf("guardando la versión anterior: %w", err)
 			}
 		}
 	}
@@ -234,24 +243,25 @@ func copyFile(ctx context.Context, src, dst store.Store, p string, opts Options,
 			// Deshacer: devolver el archivo anterior a su sitio (aunque ctx esté cancelado).
 			dst.Move(context.WithoutCancel(ctx), backup, p)
 		}
-		return err
+		return false, err
 	}
-	return nil
+	return backup != "", nil
 }
 
 // deleteEntry borra p de dst; con papelera, los archivos se guardan antes.
-func deleteEntry(ctx context.Context, dst store.Store, p string, opts Options, now time.Time) error {
+// Devuelve true si el archivo se movió a la papelera.
+func deleteEntry(ctx context.Context, dst store.Store, p string, opts Options, now time.Time) (bool, error) {
 	if opts.Trash {
 		e, err := dst.Stat(ctx, p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return nil
+			return false, nil
 		case err != nil:
-			return err
+			return false, err
 		case !e.IsDir:
 			_, err := trash.Move(ctx, dst, trash.KindDeleted, p, now)
-			return err // si no se puede guardar en la papelera, NO se borra
+			return err == nil, err // si no se puede guardar en la papelera, NO se borra
 		}
 	}
-	return dst.Delete(ctx, p)
+	return false, dst.Delete(ctx, p)
 }

@@ -31,17 +31,30 @@ type Writer struct {
 	keep     int
 	f        *os.File
 	size     int64
+	bom      bool // los ficheros nuevos empiezan por la marca UTF-8
 }
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // Open abre (o crea) el fichero de log, añadiendo al final si ya existe.
 func Open(path string, maxBytes int64, keep int) (*Writer, error) {
+	return open(path, maxBytes, keep, false)
+}
+
+// OpenUTF8BOM es como Open, pero cada fichero nuevo empieza por la marca de orden
+// de bytes de UTF-8. Así PowerShell 5 y el Bloc de notas muestran bien las tildes.
+func OpenUTF8BOM(path string, maxBytes int64, keep int) (*Writer, error) {
+	return open(path, maxBytes, keep, true)
+}
+
+func open(path string, maxBytes int64, keep int, bom bool) (*Writer, error) {
 	if maxBytes <= 0 || keep < 1 {
 		return nil, fmt.Errorf("parámetros de rotación no válidos (maxBytes=%d, keep=%d)", maxBytes, keep)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	w := &Writer{path: path, maxBytes: maxBytes, keep: keep}
+	w := &Writer{path: path, maxBytes: maxBytes, keep: keep, bom: bom}
 	if err := w.openFile(); err != nil {
 		return nil, err
 	}
@@ -60,6 +73,15 @@ func (w *Writer) openFile() error {
 	}
 	w.f = f
 	w.size = info.Size()
+	if w.size == 0 && w.bom {
+		n, err := f.Write(utf8BOM)
+		w.size = int64(n)
+		if err != nil {
+			f.Close()
+			w.f = nil
+			return err
+		}
+	}
 	return nil
 }
 
