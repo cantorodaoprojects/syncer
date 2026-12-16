@@ -19,6 +19,7 @@ import (
 	"syncer/internal/logfile"
 	"syncer/internal/manager"
 	"syncer/internal/openurl"
+	"syncer/internal/state"
 	"syncer/internal/tray"
 )
 
@@ -64,7 +65,13 @@ func run() int {
 
 	logf("syncerd iniciado")
 
-	mgr, err := manager.New(*cfgPath, logf)
+	var mopts []manager.Option
+	if sp, err := state.DefaultPath(); err != nil {
+		logf("AVISO: no se pudo localizar la carpeta del estado: %v", err)
+	} else {
+		mopts = append(mopts, manager.WithStatePath(sp))
+	}
+	mgr, err := manager.New(*cfgPath, logf, mopts...)
 	if err != nil {
 		logf("ERROR: %v", err)
 		return 1
@@ -74,7 +81,7 @@ func run() int {
 		logf("ERROR: %v", err)
 		return 1
 	}
-	defer mgr.Stop()
+	defer mgr.Close()
 
 	srv, err := api.New(mgr, logf)
 	if err != nil {

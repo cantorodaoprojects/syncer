@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: papelera terminada y reintentos automáticos (versión 2).
+> Última actualización: estado persistente en SQLite e ID estable de los pares (versión 2).
 
 ## Objetivo
 
@@ -41,6 +41,8 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
   completa y campos desconocidos rechazados. Log con rotación en `%LocalAppData%\syncer\syncer.log`.
 - **Patrones de exclusión** globales y por carpeta (sintaxis glob con `/`; sin `**`).
 - **Instancia única** (mutex en Windows, `flock` en Linux).
+- **Estado en SQLite (v2):** `%LocalAppData%\syncer\state.db`, por equipo y fuera de las carpetas sincronizadas; asociado al
+  `id` estable de cada par, no a su nombre. Si se daña se aparta y se crea otra: nunca impide sincronizar.
 
 ## Lecciones aprendidas
 
@@ -63,6 +65,7 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 | `cmd/davprobe` | herramienta de desarrollo: sonda de capacidades de un servidor WebDAV |
 | `internal/scan` | inventario de un directorio local (`Entry`: tamaño, fecha, permisos, versión) |
 | `internal/store` | interfaz `Store` (un lado de la sincronización: listar, abrir, escribir, mover, borrar...) + `Local`; `storetest` = batería que debe superar todo almacén |
+| `internal/state` | base de datos SQLite local: base de la sincronización por archivo y resultado de la última pasada de cada par |
 | `internal/trash` | papelera y versiones sobre cualquier `Store`: mover, listar, restaurar, limpiar por edad y tamaño |
 | `internal/mirror` | planificador `Plan` (puro) y `Apply` (sobre `Store`) del modo espejo |
 | `internal/filecopy` | escritura atómica |
@@ -90,7 +93,9 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
       interfaz; `Store` gana `Stat`, `Move` y `ListDir`.
 - [x] **Reintentos automáticos** (`fix/reintentos`): tras un fallo, vuelve a intentarlo a los 30 s, 1, 2 y 5 min; el log
       dice qué se movió a la papelera; el log de Windows lleva marca UTF-8 para que PowerShell muestre las tildes.
-- [ ] Estado persistente en SQLite (`modernc.org/sqlite`, sin CGO).
+- [x] **Estado persistente en SQLite** (`feat/estado-sqlite`, `modernc.org/sqlite`, sin CGO): migraciones, recuperación si
+      se daña, ID estable por par (`pairs[].id`, automático), la interfaz recuerda la última comprobación al reiniciar.
+      La API de `base` queda lista para el motor v2.
 - [ ] Motor v2: planificador a tres bandas (puro y con muchos tests), modos espejo/copiar/bidireccional, conflictos
       con «conservar ambas».
 - [ ] Bidireccional local ↔ local.

@@ -4,6 +4,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +61,9 @@ func (c Config) TrashSettings() TrashConfig {
 
 // Pair es un origen que se refleja en un destino.
 type Pair struct {
+	// ID lo asigna Syncer solo y no cambia aunque se renombre el par: el estado
+	// guardado de cada par (base de datos) se identifica con él. No lo toques.
+	ID          string   `json:"id,omitempty"`
 	Name        string   `json:"name"`
 	Source      string   `json:"source"`
 	Destination string   `json:"destination"`
@@ -127,6 +132,7 @@ func Load(path string) (Config, error) {
 // y renombrado), para no dejar nunca un fichero a medias.
 func Save(path string, c Config) error {
 	c.applyDefaults()
+	c.EnsureIDs() // también rellena los de la lista de pares que recibió quien llama
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -196,6 +202,7 @@ func (c Config) Validate() error {
 	}
 
 	seen := make(map[string]bool)
+	ids := make(map[string]bool)
 	for i, p := range c.Pairs {
 		label := fmt.Sprintf("par %d", i+1)
 		if strings.TrimSpace(p.Name) != "" {
@@ -210,6 +217,17 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: el nombre está repetido", label))
 		default:
 			seen[key] = true
+		}
+
+		if p.ID != "" {
+			switch {
+			case !validID(p.ID):
+				errs = append(errs, fmt.Errorf("%s: identificador no válido %q (solo letras, números, - y _; hasta 64 caracteres)", label, p.ID))
+			case ids[p.ID]:
+				errs = append(errs, fmt.Errorf("%s: identificador repetido %q", label, p.ID))
+			default:
+				ids[p.ID] = true
+			}
 		}
 
 		for _, f := range []struct{ what, value string }{
@@ -256,4 +274,52 @@ func (c Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// EnsureIDs asigna un identificador estable a los pares que no lo tengan y
+// devuelve true si cambió algo. Modifica los elementos de la lista de pares en
+// su sitio.
+func (c *Config) EnsureIDs() bool {
+	used := make(map[string]bool, len(c.Pairs))
+	for _, p := range c.Pairs {
+		if p.ID != "" {
+			used[p.ID] = true
+		}
+	}
+	changed := false
+	for i := range c.Pairs {
+		if c.Pairs[i].ID != "" {
+			continue
+		}
+		for {
+			id := newID()
+			if !used[id] {
+				c.Pairs[i].ID = id
+				used[id] = true
+				break
+			}
+		}
+		changed = true
+	}
+	return changed
+}
+
+func newID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func validID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }

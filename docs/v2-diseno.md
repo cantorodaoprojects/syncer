@@ -56,13 +56,25 @@ Interfaz `Store`: `Name`, `Capabilities`, `EnsureRoot`, `List`, `Open`, `Put`, `
 restos, borrado, inexistentes, rutas no válidas, `ignore`, nombres con caracteres especiales y cancelación (también a
 mitad de una copia). El almacén WebDAV deberá pasarla entera (con un servidor de pruebas, y opcionalmente contra Scramble).
 
-## 5. Estado persistente (SQLite)
+## 5. Estado persistente (SQLite) — en `feat/estado-sqlite`
 
-Driver `modernc.org/sqlite` (Go puro, sin compilador de C en Windows). Un fichero por equipo en la carpeta de datos de la
-aplicación (`%LocalAppData%\syncer\state.db`), nunca dentro de una carpeta sincronizada. Migraciones con `PRAGMA user_version`.
-La configuración JSON pasa a `version: 2` y se migra sola desde la 1.
+Paquete `internal/state`, con `modernc.org/sqlite` (SQLite en Go puro: compila en Windows sin compilador de C).
 
-Esquema borrador (lado «A» y «B»; en modo espejo, A = origen):
+- **Ubicación:** `%LocalAppData%\syncer\state.db` (Linux: `~/.local/state/syncer/state.db`). Es propia de cada equipo y nunca
+  está dentro de una carpeta sincronizada.
+- **Conexión:** una sola (los `PRAGMA` valen por conexión y las escrituras quedan serializadas), modo WAL y
+  `busy_timeout` de 5 s.
+- **Migraciones:** `PRAGMA user_version` cuenta los pasos aplicados. Un paso ya publicado **nunca se edita**: los cambios son
+  pasos nuevos al final. Cada paso va en su propia transacción. Una base más nueva que el programa no se abre ni se toca
+  (`ErrTooNew`).
+- **Recuperación:** si el fichero está dañado, se aparta como `state.db.corrupta-AAAAMMDD-HHMMSS` y se crea uno nuevo.
+  Perder el estado solo obliga a volver a comparar las carpetas; nunca impide sincronizar. Si la base de datos no se puede
+  abrir, el programa avisa en el log y sigue sin guardar estado.
+- **Identidad de los pares:** el estado se asocia al **ID estable** de cada par (`pairs[].id` en `config.json`), no a su nombre.
+  Syncer lo asigna solo (las configuraciones antiguas se actualizan al arrancar) y no cambia al renombrar el par. Quitar un par
+  borra su estado.
+
+Esquema (versión 1):
 
 ```sql
 CREATE TABLE base (            -- cómo estaba cada archivo tras la última sincronización correcta
@@ -70,14 +82,17 @@ CREATE TABLE base (            -- cómo estaba cada archivo tras la última sinc
   a_size INTEGER, a_mtime_ns INTEGER, a_version TEXT, a_hash TEXT,
   b_size INTEGER, b_mtime_ns INTEGER, b_version TEXT, b_hash TEXT,
   synced_at INTEGER NOT NULL,
-  PRIMARY KEY (pair, path));
+  PRIMARY KEY (pair, path)) WITHOUT ROWID;
 
-CREATE TABLE conflict (id INTEGER PRIMARY KEY, pair TEXT, path TEXT, detected_at INTEGER,
-  a_info TEXT, b_info TEXT, resolution TEXT, resolved_at INTEGER);
-
-CREATE TABLE trash (id INTEGER PRIMARY KEY, pair TEXT, side TEXT, original_path TEXT,
-  trash_path TEXT, deleted_at INTEGER, size INTEGER, reason TEXT);
+CREATE TABLE pair_run (        -- resultado de la última pasada de cada par
+  pair TEXT PRIMARY KEY, last_sync INTEGER, last_actions INTEGER, last_error TEXT, updated_at INTEGER) WITHOUT ROWID;
 ```
+
+`A` es el lado origen del par y `B` el destino. La tabla `conflict` llegará con su propia migración cuando se construyan
+los conflictos; la papelera no necesita tabla (su índice son las carpetas, §8).
+
+Qué se usa ya: `pair_run` (la interfaz recuerda la última comprobación tras reiniciar). La API de `base` (`PutBase`,
+`DeleteBase`, `ListBase`, `ClearBase`) está completa y probada, y la usará el motor v2 (§6).
 
 ## 6. Planificador a tres bandas
 
@@ -199,8 +214,8 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 | (v2) | Sonda de WebDAV | hecha |
 | `feat/almacen-abstracto` | `Store` + `Local` + `storetest`, contexto en el motor, `WriteAtomic` | hecha |
 | `feat/papelera` | `.syncer/`, retención, restaurar; añade `Stat`, `Move` y `ListDir` a `Store` | hecha |
-| `fix/reintentos` | reintentos con espera creciente, log más claro, log UTF-8 con marca en Windows | **en curso** |
-| `feat/estado-sqlite` | esquema, migraciones, tabla `base` | pendiente |
+| `fix/reintentos` | reintentos con espera creciente, log más claro, log UTF-8 con marca en Windows | hecha |
+| `feat/estado-sqlite` | `internal/state`, migraciones, recuperación, `base` y `pair_run`, ID estable de los pares | **en curso** |
 | `feat/motor-v2` | planificador a tres bandas puro, modos, conflictos «conservar ambas» | pendiente |
 | `feat/bidireccional` | vigilar ambos lados, evitar bucles | pendiente |
 | `feat/webdav` | almacén WebDAV, sondeo, transferencias en paralelo, credenciales | pendiente |

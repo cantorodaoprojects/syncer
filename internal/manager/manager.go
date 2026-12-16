@@ -14,6 +14,7 @@ import (
 
 	"syncer/internal/config"
 	"syncer/internal/engine"
+	"syncer/internal/state"
 	"syncer/internal/trash"
 	"syncer/internal/watch"
 )
@@ -51,6 +52,11 @@ type Manager struct {
 	path string
 	logf engine.Logf
 
+	statePath string                 // base de datos de estado; vacío = no se guarda nada
+	db        *state.DB              // nil si no hay base de datos (o no se pudo abrir)
+	saved     map[string]state.Run   // resultados guardados de la última ejecución, por ID de par
+	warnOnce  sync.Once              // para avisar una sola vez si falla el guardado
+
 	opMu sync.Mutex // serializa las operaciones: Start, Pause, Resume, Apply, Stop
 
 	mu     sync.Mutex // protege el estado de abajo
@@ -65,7 +71,7 @@ func key(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
 // New carga la configuración (cfgPath vacío = la ruta por defecto). Si el
 // fichero no existe, crea uno inicial sin pares. No arranca nada todavía.
-func New(cfgPath string, logf engine.Logf) (*Manager, error) {
+func New(cfgPath string, logf engine.Logf, opts ...Option) (*Manager, error) {
 	path := cfgPath
 	if path == "" {
 		p, err := config.DefaultPath()
@@ -84,9 +90,100 @@ func New(cfgPath string, logf engine.Logf) (*Manager, error) {
 		logf("Creada la configuración inicial: %s", path)
 	} else if err != nil {
 		return nil, fmt.Errorf("configuración %s:\n%w", path, err)
+	} else if cfg.EnsureIDs() {
+		// Configuraciones de versiones anteriores: se asigna un identificador a cada par y se guarda.
+		if err := config.Save(path, cfg); err != nil {
+			return nil, fmt.Errorf("actualizando %s: %w", path, err)
+		}
+		logf("Configuración actualizada: se asignó un identificador a cada par")
 	}
 
-	return &Manager{path: path, logf: logf, cfg: cfg, status: map[string]*PairStatus{}}, nil
+	m := &Manager{path: path, logf: logf, cfg: cfg, status: map[string]*PairStatus{}}
+	for _, o := range opts {
+		o(m)
+	}
+	m.openState()
+	return m, nil
+}
+
+// Option ajusta un Manager al crearlo.
+type Option func(*Manager)
+
+// WithStatePath guarda el estado (resultado de la última pasada de cada par y la
+// base para la sincronización bidireccional) en una base de datos SQLite en esa
+// ruta. Sin esta opción no se guarda nada entre ejecuciones.
+func WithStatePath(path string) Option {
+	return func(m *Manager) { m.statePath = path }
+}
+
+// openState abre la base de datos de estado. Si falla, el programa sigue
+// funcionando sin guardar el estado: nunca debe impedir sincronizar.
+func (m *Manager) openState() {
+	if m.statePath == "" {
+		return
+	}
+	db, aside, err := state.OpenOrRecover(m.statePath)
+	if err != nil {
+		m.logf("AVISO: no se pudo abrir la base de datos de estado (%s): %v. Se continúa sin guardar el estado.", m.statePath, err)
+		return
+	}
+	if aside != "" {
+		m.logf("AVISO: la base de datos de estado estaba dañada; se apartó en %s y se creó una nueva", aside)
+	}
+	m.db = db
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runs, err := db.ListRuns(ctx)
+	if err != nil {
+		m.logf("AVISO: no se pudo leer el estado guardado: %v", err)
+	}
+	m.saved = runs
+	m.pruneState()
+}
+
+// pruneState borra el estado guardado de los pares que ya no existen.
+func (m *Manager) pruneState() {
+	if m.db == nil {
+		return
+	}
+	cfg := m.Config()
+	keep := make([]string, 0, len(cfg.Pairs))
+	for _, p := range cfg.Pairs {
+		if p.ID != "" {
+			keep = append(keep, p.ID)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := m.db.PrunePairs(ctx, keep); err != nil {
+		m.logf("AVISO: no se pudo limpiar el estado guardado: %v", err)
+	}
+}
+
+// saveRun guarda el resultado de la última pasada de un par.
+func (m *Manager) saveRun(id string, st PairStatus) {
+	if m.db == nil || id == "" {
+		return
+	}
+	run := state.Run{LastActions: st.LastActions, LastError: st.LastError}
+	if st.LastSync > 0 {
+		run.LastSync = time.Unix(st.LastSync, 0)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.db.PutRun(ctx, id, run); err != nil {
+		m.warnOnce.Do(func() { m.logf("AVISO: no se pudo guardar el estado: %v", err) })
+	}
+}
+
+// Close detiene el motor y cierra la base de datos de estado.
+func (m *Manager) Close() {
+	m.Stop()
+	if m.db != nil {
+		m.db.Close()
+		m.db = nil
+	}
 }
 
 // Path devuelve la ruta del fichero de configuración en uso.
@@ -162,6 +259,7 @@ func (m *Manager) Apply(cfg config.Config) error {
 	m.mu.Lock()
 	m.cfg = saved
 	m.mu.Unlock()
+	m.pruneState()
 	m.logf("Configuración aplicada (%d pares)", len(saved.Pairs))
 	return m.startEngine()
 }
@@ -253,9 +351,21 @@ func (m *Manager) stopEngine() {
 }
 
 func (m *Manager) resetStatusLocked() {
+	old := m.status
 	m.status = make(map[string]*PairStatus, len(m.cfg.Pairs))
 	for _, p := range m.cfg.Pairs {
 		st := &PairStatus{Name: p.Name, State: StateIdle}
+		if prev, ok := old[key(p.Name)]; ok {
+			// Se conserva lo ya sabido (pausar o cambiar otra carpeta no lo borra).
+			st.LastSync, st.LastActions, st.LastError = prev.LastSync, prev.LastActions, prev.LastError
+		} else if run, ok := m.saved[p.ID]; ok && p.ID != "" {
+			// De la ejecución anterior: la última vez que se comprobó. El error no se
+			// recupera: puede estar resuelto y se volverá a ver en cuanto se sincronice.
+			if !run.LastSync.IsZero() {
+				st.LastSync = run.LastSync.Unix()
+			}
+			st.LastActions = run.LastActions
+		}
 		if p.Paused || m.paused {
 			st.State = StatePaused
 		}
@@ -282,17 +392,20 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 		if err != nil && ctx.Err() != nil {
 			return nil // detenido a mitad (pausa o cambio de configuración): no es un fallo
 		}
+		var snapshot PairStatus
 		m.update(j.Name, func(s *PairStatus) {
 			s.LastActions = n
 			if err != nil {
 				s.State = StateError
 				s.LastError = err.Error()
-				return
+			} else {
+				s.State = StateIdle
+				s.LastError = ""
+				s.LastSync = time.Now().Unix()
 			}
-			s.State = StateIdle
-			s.LastError = ""
-			s.LastSync = time.Now().Unix()
+			snapshot = *s
 		})
+		m.saveRun(j.ID, snapshot)
 		return err
 	}
 

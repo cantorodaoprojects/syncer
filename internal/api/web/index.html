@@ -203,6 +203,12 @@ function showBanner(msg) {
   b.style.display = msg ? 'block' : 'none';
 }
 
+// Hora si es de hoy; fecha y hora si es de otro día.
+function fmtWhen(unix) {
+  const d = new Date(unix * 1000);
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString();
+}
+
 function renderHeader() {
   const badge = $('state');
   badge.textContent = LABEL[status.state] || status.state;
@@ -235,7 +241,7 @@ function renderPairs() {
       el('div', { class: 'paths' }, p.source, ' → ', p.destination));
     if (st.last_sync) {
       card.append(el('div', { class: 'meta' },
-        'Última comprobación: ' + new Date(st.last_sync * 1000).toLocaleTimeString()));
+        'Última comprobación: ' + fmtWhen(st.last_sync)));
     }
     if (st.last_error) {
       card.append(el('pre', { class: 'error' }, st.last_error));
@@ -309,6 +315,7 @@ $('dlgCancel').addEventListener('click', () => $('dlg').close());
 $('dlgSave').addEventListener('click', async () => {
   const before = editIndex >= 0 ? config.pairs[editIndex] : null;
   const pair = {
+    id: before ? before.id : undefined, // el identificador no cambia al editar
     name: $('fName').value.trim(),
     source: $('fSource').value.trim(),
     destination: $('fDest').value.trim(),
