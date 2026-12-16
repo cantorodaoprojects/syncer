@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
+	"time"
 
 	"syncer/internal/api"
 	"syncer/internal/instance"
@@ -90,7 +92,20 @@ func run() int {
 	}
 	defer srv.Close()
 
+	// Un clic en el icono trae al frente la ventana si ya está abierta (Windows);
+	// si no, abre una. Los clics repetidos mientras se abre se ignoran.
+	var openMu sync.Mutex
+	var lastOpen time.Time
 	openUI := func() {
+		openMu.Lock()
+		defer openMu.Unlock()
+		if time.Since(lastOpen) < 3*time.Second {
+			return
+		}
+		if openurl.FocusWindow("Syncer") {
+			return
+		}
+		lastOpen = time.Now()
 		if err := openurl.Open(srv.URL()); err != nil {
 			logf("ERROR abriendo la interfaz: %v", err)
 		}

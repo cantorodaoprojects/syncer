@@ -31,6 +31,9 @@ const (
 // (por ejemplo, un origen en un disco desconectado). Es variable para los tests.
 var retryDelay = 15 * time.Second
 
+// maxRetryDelay es el tope de la espera creciente entre reintentos.
+var maxRetryDelay = 5 * time.Minute
+
 // PairStatus es el estado de un par.
 type PairStatus struct {
 	Name        string `json:"name"`
@@ -409,15 +412,20 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 		return err
 	}
 
+	delay := retryDelay
 	for {
+		started := time.Now()
 		err := watch.Run(ctx, j.Src, debounce, onChange, jlog)
 		if ctx.Err() != nil {
 			return
 		}
+		if time.Since(started) > time.Minute {
+			delay = retryDelay // estuvo funcionando un buen rato: se empieza de nuevo
+		}
 		if err == nil {
 			err = errors.New("la vigilancia terminó inesperadamente")
 		}
-		jlog("ERROR: %v (reintento en %s)", err, retryDelay)
+		jlog("ERROR: %v (reintento en %s)", err, delay)
 		m.update(j.Name, func(s *PairStatus) {
 			s.State = StateError
 			s.LastError = err.Error()
@@ -425,8 +433,9 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retryDelay):
+		case <-time.After(delay):
 		}
+		delay = min(delay*2, maxRetryDelay)
 	}
 }
 

@@ -29,6 +29,13 @@ import (
 // ErrTooNew indica que la base de datos la creó una versión más nueva del programa.
 var ErrTooNew = errors.New("la base de datos es de una versión más nueva que este programa")
 
+// ErrCorrupt indica que la comprobación de integridad ha encontrado daños.
+var ErrCorrupt = errors.New("la base de datos está dañada")
+
+// maxCheckSize es el tamaño a partir del cual se omite la comprobación de
+// integridad al abrir, para no retrasar el arranque con bases enormes.
+const maxCheckSize = 256 << 20
+
 // migrations son los pasos de esquema, en orden. La versión de la base de datos
 // (PRAGMA user_version) es cuántos se han aplicado. Nunca se editan los que ya
 // existen: los cambios son pasos nuevos al final.
@@ -120,7 +127,41 @@ func Open(path string) (*DB, error) {
 		sqlDB.Close()
 		return nil, err
 	}
+	if info, err := os.Stat(path); err == nil && info.Size() < maxCheckSize {
+		if err := quickCheck(ctx, sqlDB); err != nil {
+			sqlDB.Close()
+			return nil, err
+		}
+	}
 	return &DB{sql: sqlDB, path: path}, nil
+}
+
+// quickCheck recorre la estructura de la base de datos en busca de páginas
+// dañadas (PRAGMA quick_check). Es rápida con bases pequeñas.
+func quickCheck(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "PRAGMA quick_check(5)")
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	defer rows.Close()
+
+	var problems []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return fmt.Errorf("%w: %v", ErrCorrupt, err)
+		}
+		if line != "ok" {
+			problems = append(problems, line)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%w: %s", ErrCorrupt, strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 // OpenOrRecover es como Open, pero si el fichero está dañado lo aparta (con la
