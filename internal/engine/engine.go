@@ -25,6 +25,7 @@ type Logf = func(format string, args ...any)
 
 // Job es un par origen -> destino listo para ejecutarse.
 type Job struct {
+	ID     string // identificador estable del par (vacío si no tiene)
 	Name   string
 	Src    string // carpeta de origen (la que se vigila)
 	Dst    string
@@ -78,6 +79,7 @@ func NewJob(p config.Pair, globalIgnore []string) (Job, error) {
 		return Job{}, err
 	}
 	return Job{
+		ID:       p.ID,
 		Name:     p.Name,
 		Src:      p.Source,
 		Dst:      p.Destination,

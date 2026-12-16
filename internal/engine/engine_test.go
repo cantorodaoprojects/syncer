@@ -253,3 +253,14 @@ func TestTrashPolicyFromConfig(t *testing.T) {
 		t.Errorf("con ceros no debería haber límites: %+v", p)
 	}
 }
+
+func TestNewJobKeepsPairID(t *testing.T) {
+	base := t.TempDir()
+	job, err := NewJob(config.Pair{ID: "abc123", Name: "p", Source: filepath.Join(base, "o"), Destination: filepath.Join(base, "d")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.ID != "abc123" {
+		t.Errorf("job.ID = %q, quería abc123", job.ID)
+	}
+}

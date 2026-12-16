@@ -86,6 +86,7 @@ syncer -init                                 crea una configuración inicial
 |---|---|---|
 | Configuración | `%AppData%\syncer\config.json` | `~/.config/syncer/config.json` |
 | Log | `%LocalAppData%\syncer\syncer.log` | `~/.cache/syncer/syncer.log` |
+| Estado (SQLite) | `%LocalAppData%\syncer\state.db` | `~/.local/state/syncer/state.db` |
 
 La configuración se edita desde la interfaz, pero es un JSON sencillo:
 
@@ -97,6 +98,7 @@ La configuración se edita desde la interfaz, pero es un JSON sencillo:
   "trash": { "enabled": true, "retention_days": 30, "max_size_mb": 5120 },
   "pairs": [
     {
+      "id": "3f9a1c2b7d10",
       "name": "fotos",
       "source": "D:/Fotos",
       "destination": "E:/Copia/Fotos",
@@ -108,6 +110,7 @@ La configuración se edita desde la interfaz, pero es un JSON sencillo:
 }
 ```
 
+El campo `id` de cada carpeta lo asigna Syncer solo (si falta, lo añade al arrancar) y no cambia al renombrarla: no lo toques.
 Si lo editas a mano en Windows, usa `/` en las rutas (con `\` hay que escribirlas dobles).
 Los patrones se escriben con `/` como separador: sin barra (`*.tmp`) valen para cualquier carpeta;
 con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al principio (`docs/*.bak`, `/build`) son rutas desde el origen.
@@ -131,6 +134,7 @@ internal/
   scan            inventario de un directorio
   store           interfaz de almacenamiento (hoy: carpeta local) y su batería de pruebas
   trash           papelera y versiones anteriores
+  state           base de datos SQLite con el estado entre ejecuciones
   mirror          qué copiar/borrar para que el destino refleje el origen
   filecopy        escritura atómica (fichero temporal + renombrado)
   watch           vigilancia de cambios (API nativa en Windows, fsnotify en el resto)
