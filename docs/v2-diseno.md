@@ -67,7 +67,9 @@ Paquete `internal/state`, con `modernc.org/sqlite` (SQLite en Go puro: compila e
 - **Migraciones:** `PRAGMA user_version` cuenta los pasos aplicados. Un paso ya publicado **nunca se edita**: los cambios son
   pasos nuevos al final. Cada paso va en su propia transacción. Una base más nueva que el programa no se abre ni se toca
   (`ErrTooNew`).
-- **Recuperación:** si el fichero está dañado, se aparta como `state.db.corrupta-AAAAMMDD-HHMMSS` y se crea uno nuevo.
+- **Recuperación:** al abrir se hace una comprobación de integridad (`PRAGMA quick_check`, se omite si el fichero pasa de
+  256 MB). Si el fichero está dañado, se aparta como `state.db.corrupta-AAAAMMDD-HHMMSS` y se crea uno nuevo. Ojo con el modo
+  WAL: lo más reciente vive en `state.db-wal`, así que estropear solo `state.db` a mano no se nota mientras exista ese fichero.
   Perder el estado solo obliga a volver a comparar las carpetas; nunca impide sincronizar. Si la base de datos no se puede
   abrir, el programa avisa en el log y sigue sin guardar estado.
 - **Identidad de los pares:** el estado se asocia al **ID estable** de cada par (`pairs[].id` en `config.json`), no a su nombre.

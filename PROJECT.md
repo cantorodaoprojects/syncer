@@ -53,6 +53,10 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - `go vet` con `$env:GOOS="linux"` comprueba desde Windows que el código de Linux compila.
 - Nunca commitear directamente en `v2`; los commits locales que GitHub no conoce complican los pull requests
   (`git config --global pull.ff only` evita merges accidentales).
+- SQLite en modo WAL guarda lo reciente en `state.db-wal`: para simular una base dañada hay que borrar también `-wal` y `-shm`
+  (y escribir basura de más de 100 bytes). Con un fichero vacío SQLite crea una base nueva sin quejarse, y es correcto.
+- Un clic en el icono de la bandeja no debe abrir otra ventana si ya hay una: se busca la ventana de Chromium titulada «Syncer»
+  y se trae al frente (solo Windows por ahora).
 - Un archivo abierto por otro programa (una grabación de vídeo, un reproductor) hace fallar la copia o el borrado en Windows:
   por eso hay reintentos automáticos con espera creciente.
 
