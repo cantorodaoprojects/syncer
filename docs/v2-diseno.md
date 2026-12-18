@@ -96,40 +96,78 @@ los conflictos; la papelera no necesita tabla (su índice son las carpetas, §8)
 Qué se usa ya: `pair_run` (la interfaz recuerda la última comprobación tras reiniciar). La API de `base` (`PutBase`,
 `DeleteBase`, `ListBase`, `ClearBase`) está completa y probada, y la usará el motor v2 (§6).
 
-## 6. Planificador a tres bandas
+## 6. Planificador — en `feat/planificador`
 
-Para cada ruta se compara el estado actual de A, el de B y la **base** (la última vez). Un lado «ha cambiado» si su
-tamaño/fecha (local) o su versión (remoto) difieren de la base; el hash solo se calcula cuando hay ambigüedad.
+Paquete `internal/planner`: **una función pura**, `Plan(a, b, base, opciones) → []Action`. Recibe cómo está cada lado ahora
+(`a` = origen, `b` = destino) y cómo estaban en la última sincronización (la «base»), y devuelve acciones ordenadas. No toca el
+disco ni la red: se prueba con tablas de casos y con generadores aleatorios. **Todavía no está conectado al motor**
+(`feat/bidireccional` lo hará); el motor v1 sigue usando `mirror.Plan`.
+
+**Modos**
+
+| Modo | Qué hace |
+|---|---|
+| `Mirror` | A manda; B se hace igual que A, incluido borrar lo que sobre en B |
+| `Copy` | como `Mirror`, pero sin borrar nunca nada en B |
+| `TwoWay` | bidireccional: los cambios de cada lado pasan al otro |
+
+En `Mirror` y `Copy` el resultado es el mismo que el de `mirror.Plan` del motor v1 (hay un test que lo comprueba con 500
+árboles aleatorios), con una mejora: si hay base, un archivo que no ha cambiado respecto a ella no se vuelve a copiar aunque las
+fechas de los dos lados no coincidan (imprescindible para almacenes remotos que no conservan fechas).
+
+**¿Ha cambiado un lado?** Se compara con la base: si hay `Version` (ETag) en los dos, decide la versión; si no, el tamaño y la
+fecha (con 2 s de tolerancia; si falta alguna fecha, solo el tamaño). Entre lados distintos, «mismo contenido» es: mismo tamaño
+y fecha dentro de la tolerancia, o, si no, lo que diga la función opcional `SameContent` (el motor la implementará con huellas).
+
+**Casos de un archivo en `TwoWay`** (A y B son su estado actual; «igual» = sin cambios respecto a la base):
 
 | Base | A | B | Acción |
 |---|---|---|---|
 | no | existe | no | copiar A → B |
 | no | no | existe | copiar B → A |
-| no | existe | existe, igual | registrar base |
+| no | existe | existe, mismo contenido | registrar en la base |
 | no | existe | existe, distinto | **conflicto** |
 | sí | igual | igual | nada |
 | sí | cambió | igual | copiar A → B |
 | sí | igual | cambió | copiar B → A |
-| sí | cambió | cambió, mismo contenido | actualizar base |
+| sí | cambió | cambió, mismo contenido | registrar en la base |
 | sí | cambió | cambió, distinto | **conflicto** |
 | sí | borrado | igual | borrar B (a la papelera) |
 | sí | igual | borrado | borrar A (a la papelera) |
-| sí | borrado | cambió | **conflicto**: se conserva el cambiado (copiar B → A) |
-| sí | cambió | borrado | **conflicto**: se conserva el cambiado (copiar A → B) |
-| sí | borrado | borrado | olvidar la base |
+| sí | borrado | cambió | se conserva el cambiado: copiar B → A |
+| sí | cambió | borrado | se conserva el cambiado: copiar A → B |
+| sí | borrado | borrado | olvidar de la base |
 
-Las carpetas siguen las mismas reglas; una carpeta solo se borra cuando queda vacía.
+**Carpetas.** Una carpeta se crea en el lado que no la tiene. Si un lado la borró, solo se borra en el otro si, tras el resto de
+acciones, no queda nada vivo dentro; si algo se conserva (un archivo nuevo o modificado), la carpeta se recrea en el lado donde
+faltaba. Si algo es un archivo en un lado y una carpeta en el otro, no se toca nada (ni de lo que haya dentro) y se avisa.
+
+**Acciones** (`Kind`): `MakeDirA/B`, `CopyAToB/BToA`, `RenameA/B`, `DeleteA/B`, `Conflict` (sin cambios; hay que resolverlo a
+mano), `RecordBase` (los lados ya son iguales: anotarlo) y `ForgetBase`. Salen en un orden ejecutable seguido: avisos de
+conflicto, crear carpetas (las padres antes), renombrar, copiar, borrar (archivos antes que carpetas, las más profundas primero)
+y, al final, las anotaciones de la base. Cada acción lleva un `Reason` legible para el log y la interfaz.
 
 ## 7. Modos y conflictos
 
-Modo por par: **espejo** (A manda; es el de la v1), **copiar** (espejo sin borrados) y **bidireccional**.
+Política de conflictos (por par), cuando los dos lados cambiaron el mismo archivo de forma distinta:
 
-Política de conflictos (por par): `conservar ambas` (por defecto), `preguntar`, `la más reciente`, `A`, `B`.
+| Política | Resultado |
+|---|---|
+| `KeepBoth` (por defecto) | se conservan las dos: la versión **más antigua** se renombra como copia de conflicto y se sincroniza como un archivo más. Con la misma fecha, la copia es la de B |
+| `Ask` | no se toca nada: se registra el conflicto y la interfaz ofrecerá mantener A, B o ambas |
+| `Newer` | gana la más reciente; la otra se sobrescribe (y va a la papelera) |
+| `PreferA` / `PreferB` | gana siempre ese lado; la otra va a la papelera |
 
-- *Conservar ambas*: la versión perdedora se renombra `nombre (conflicto AAAA-MM-DD equipo).ext` y se sincroniza como
-  un archivo más. No bloquea el motor.
-- *Preguntar*: el conflicto queda en la tabla `conflict`, no se toca ninguna de las dos versiones y la interfaz ofrece
-  mantener A, B o ambas. Se construye encima del anterior.
+El nombre de la copia es `nombre (conflicto AAAA-MM-DD etiqueta).ext`, donde la etiqueta identifica al lado cuya versión se
+renombró (el nombre del equipo; por defecto «A» o «B»). Si ya existe, se añade un número: `… B 2).ext`.
+
+Dos reglas valen con cualquier política, porque nunca se debe perder trabajo:
+
+1. **Borrado frente a modificación**: si un lado borró y el otro modificó, se conserva lo modificado.
+2. Todo lo que se sobrescribe o se borra pasa por la papelera (§8).
+
+Garantías que comprueban los tests: ejecutar el plan sobre árboles aleatorios deja siempre los dos lados iguales, volver a
+planificar no encuentra trabajo, y con `KeepBoth` ningún contenido escrito por un usuario desaparece.
 
 ## 8. Papelera y versiones — en `feat/papelera`
 
@@ -217,9 +255,10 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 | `feat/almacen-abstracto` | `Store` + `Local` + `storetest`, contexto en el motor, `WriteAtomic` | hecha |
 | `feat/papelera` | `.syncer/`, retención, restaurar; añade `Stat`, `Move` y `ListDir` a `Store` | hecha |
 | `fix/reintentos` | reintentos con espera creciente, log más claro, log UTF-8 con marca en Windows | hecha |
-| `feat/estado-sqlite` | `internal/state`, migraciones, recuperación, `base` y `pair_run`, ID estable de los pares | **en curso** |
-| `feat/motor-v2` | planificador a tres bandas puro, modos, conflictos «conservar ambas» | pendiente |
-| `feat/bidireccional` | vigilar ambos lados, evitar bucles | pendiente |
+| `feat/estado-sqlite` | `internal/state`, migraciones, recuperación, `base` y `pair_run`, ID estable de los pares | hecha |
+| `fix/ventana-unica` | un clic en el icono trae al frente la ventana abierta, `quick_check`, reintentos más espaciados | hecha |
+| `feat/planificador` | `internal/planner`: función pura a tres bandas, modos, conflictos | **en curso** |
+| `feat/bidireccional` | conectar el planificador al motor, vigilar ambos lados, evitar bucles, grabar la `base` | pendiente |
 | `feat/webdav` | almacén WebDAV, sondeo, transferencias en paralelo, credenciales | pendiente |
 | `feat/conflictos-ui` | conflictos pendientes y restaurar en la interfaz, «Examinar» | pendiente |
 

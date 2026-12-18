@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: estado persistente en SQLite e ID estable de los pares (versión 2).
+> Última actualización: planificador a tres bandas (versión 2).
 
 ## Objetivo
 
@@ -76,6 +76,7 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 | `internal/watch` | vigilancia de cambios (nativa en Windows, `fsnotify` en el resto) |
 | `internal/ignore` | patrones de exclusión |
 | `internal/config` | configuración y validación |
+| `internal/planner` | decide qué hacer con cada ruta (modos espejo/copiar/bidireccional, conflictos): función pura, aún no conectada al motor |
 | `internal/engine` | un par origen → destino: comparar, copiar, vigilar; `RunAll` |
 | `internal/manager` | controla el motor: pausa, reanudar, cambios de configuración en caliente, estado |
 | `internal/api` | interfaz web local (API JSON + página incrustada) |
@@ -100,9 +101,10 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - [x] **Estado persistente en SQLite** (`feat/estado-sqlite`, `modernc.org/sqlite`, sin CGO): migraciones, recuperación si
       se daña, ID estable por par (`pairs[].id`, automático), la interfaz recuerda la última comprobación al reiniciar.
       La API de `base` queda lista para el motor v2.
-- [ ] Motor v2: planificador a tres bandas (puro y con muchos tests), modos espejo/copiar/bidireccional, conflictos
-      con «conservar ambas».
-- [ ] Bidireccional local ↔ local.
+- [x] **Planificador** (`feat/planificador`): función pura a tres bandas con modos espejo/copiar/bidireccional y
+      políticas de conflicto (conservar ambas, preguntar, la más reciente, A, B). En espejo/copiar equivale al motor v1.
+- [ ] Bidireccional local ↔ local: conectar el planificador al motor, huellas para `SameContent`, vigilar ambos lados,
+      evitar bucles y grabar la `base`.
 - [ ] Almacén WebDAV con sondeo periódico y transferencias en paralelo.
 - [ ] Interfaz: conflictos pendientes, restaurar de la papelera, botón «Examinar».
 - Más adelante (quizá): SFTP/otros almacenes, red local entre equipos.

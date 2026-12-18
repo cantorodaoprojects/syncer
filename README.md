@@ -135,7 +135,8 @@ internal/
   store           interfaz de almacenamiento (hoy: carpeta local) y su batería de pruebas
   trash           papelera y versiones anteriores
   state           base de datos SQLite con el estado entre ejecuciones
-  mirror          qué copiar/borrar para que el destino refleje el origen
+  mirror          qué copiar/borrar para que el destino refleje el origen (motor v1)
+  planner         planificador a tres bandas para la versión 2 (espejo, copiar, bidireccional)
   filecopy        escritura atómica (fichero temporal + renombrado)
   watch           vigilancia de cambios (API nativa en Windows, fsnotify en el resto)
   ignore          patrones de exclusión
