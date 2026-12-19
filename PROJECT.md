@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: planificador a tres bandas (versión 2).
+> Última actualización: motor bidireccional entre carpetas locales (versión 2).
 
 ## Objetivo
 
@@ -103,8 +103,12 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
       La API de `base` queda lista para el motor v2.
 - [x] **Planificador** (`feat/planificador`): función pura a tres bandas con modos espejo/copiar/bidireccional y
       políticas de conflicto (conservar ambas, preguntar, la más reciente, A, B). En espejo/copiar equivale al motor v1.
-- [ ] Bidireccional local ↔ local: conectar el planificador al motor, huellas para `SameContent`, vigilar ambos lados,
-      evitar bucles y grabar la `base`.
+- [x] **Bidireccional, fase 1: el motor** (`feat/bidireccional-motor`): el motor usa el planificador en los pares `twoway`,
+      lee y graba la `base`, compara contenido por SHA-256 cuando las fechas no sirven, vigila las dos carpetas y no
+      recrea una carpeta que desaparece. Modo y política de conflictos por par (`mode`, `conflict` en `config.json`).
+- [ ] **Bidireccional, fase 2: la interfaz**: lista de conflictos pendientes, papelera de las dos carpetas, reorganizar la
+      ventana (papelera plegable, ajustes generales arriba).
+- Ideas para la versión 3: **perfiles** de configuración (ver README).
 - [ ] Almacén WebDAV con sondeo periódico y transferencias en paralelo.
 - [ ] Interfaz: conflictos pendientes, restaurar de la papelera, botón «Examinar».
 - Más adelante (quizá): SFTP/otros almacenes, red local entre equipos.

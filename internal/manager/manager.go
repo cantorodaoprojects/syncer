@@ -16,7 +16,6 @@ import (
 	"syncer/internal/engine"
 	"syncer/internal/state"
 	"syncer/internal/trash"
-	"syncer/internal/watch"
 )
 
 // Estados posibles de un par y del conjunto.
@@ -318,6 +317,11 @@ func (m *Manager) startEngine() error {
 	if err != nil {
 		return err
 	}
+	if m.db != nil {
+		for i := range jobs {
+			jobs[i] = jobs[i].WithState(m.db)
+		}
+	}
 	debounce := time.Duration(m.cfg.DebounceMs) * time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -415,7 +419,7 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 	delay := retryDelay
 	for {
 		started := time.Now()
-		err := watch.Run(ctx, j.Src, debounce, onChange, jlog)
+		err := j.WatchAll(ctx, debounce, onChange, jlog)
 		if ctx.Err() != nil {
 			return
 		}
