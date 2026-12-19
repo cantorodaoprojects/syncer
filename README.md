@@ -15,6 +15,9 @@ mantiene una carpeta de destino como reflejo de una carpeta de origen dentro del
 - Varias parejas origen → destino a la vez, cada una con sus opciones.
 - Copias seguras: se escribe en un fichero temporal y se renombra al final, así que nunca queda un archivo a medias.
 - Borrado opcional: por defecto el destino **conserva** lo que borres en el origen; se puede activar por carpeta.
+- **Tres modos por carpeta:** *copiar* (el destino recibe los cambios; no se borra nada), *espejo* (el destino queda igual
+  que el origen) y *bidireccional* (los cambios de cualquiera de las dos carpetas pasan a la otra; si se cambia el mismo
+  archivo en las dos se conservan las dos versiones). El bidireccional es **experimental** y por ahora solo entre dos carpetas locales.
 - **Papelera:** lo que se borra o se sobrescribe en el destino no se pierde. Se guarda en `.syncer/papelera` (archivos
   borrados) o `.syncer/versiones` (versiones anteriores), 30 días y 5 GB por carpeta por defecto, y se restaura desde la interfaz.
 - Patrones de exclusión (`*.tmp`, `node_modules/`…), globales y por carpeta. Por defecto ignora ficheros de bloqueo de Office, `Thumbs.db`, etc.
@@ -115,8 +118,18 @@ Si lo editas a mano en Windows, usa `/` en las rutas (con `\` hay que escribirla
 Los patrones se escriben con `/` como separador: sin barra (`*.tmp`) valen para cualquier carpeta;
 con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al principio (`docs/*.bak`, `/build`) son rutas desde el origen.
 
+## Hoja de ruta
+
+- **Versión 2 (en desarrollo):** papelera, estado persistente, bidireccional entre carpetas locales, gestión de conflictos en la
+  interfaz y, más adelante, la nube mediante WebDAV.
+- **Versión 3 (ideas):**
+  - **Perfiles:** poder tener varios perfiles de configuración (por ejemplo, trabajo y personal), cada uno con sus propias
+    carpetas y opciones. El diseño concreto se definirá al empezar esa versión.
+
 ## Limitaciones conocidas
 
+- En modo bidireccional, la sección «Papelera» de la interfaz solo muestra la papelera de la carpeta de destino; la de la carpeta
+  de origen está en su `.syncer` (se atenderá en la siguiente fase).
 - `.syncer` es una carpeta reservada de cada destino: no se sincroniza ni se puede usar para tus archivos.
 
 - Solo un sentido (origen → destino): los cambios hechos en el destino no vuelven al origen.

@@ -65,6 +65,10 @@ type Pair struct {
 	// guardado de cada par (base de datos) se identifica con él. No lo toques.
 	ID          string   `json:"id,omitempty"`
 	Name        string   `json:"name"`
+	// Mode: "copy", "mirror" o "twoway". Vacío = el de siempre: "mirror" si Delete, si no "copy".
+	Mode string `json:"mode,omitempty"`
+	// Conflict, en modo twoway: "keep_both" (por defecto), "ask", "newer", "prefer_a" o "prefer_b".
+	Conflict string `json:"conflict,omitempty"`
 	Source      string   `json:"source"`
 	Destination string   `json:"destination"`
 	Delete      bool     `json:"delete"`           // borrar en el destino lo que ya no esté en el origen
@@ -241,6 +245,16 @@ func (c Config) Validate() error {
 				errs = append(errs, fmt.Errorf("%s: %s debe ser una ruta absoluta (es %q)", label, f.what, f.value))
 			}
 		}
+		switch p.Mode {
+		case "", ModeMirror, ModeCopy, ModeTwoWay:
+		default:
+			errs = append(errs, fmt.Errorf("%s: modo no válido %q (copy, mirror o twoway)", label, p.Mode))
+		}
+		switch p.Conflict {
+		case "", ConflictKeepBoth, ConflictAsk, ConflictNewer, ConflictPreferA, ConflictPreferB:
+		default:
+			errs = append(errs, fmt.Errorf("%s: política de conflictos no válida %q (keep_both, ask, newer, prefer_a o prefer_b)", label, p.Conflict))
+		}
 		if usable(p) {
 			if err := mirror.ValidateRoots(p.Source, p.Destination); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", label, err))
@@ -322,4 +336,32 @@ func validID(id string) bool {
 		}
 	}
 	return true
+}
+
+// Modos de sincronización de un par.
+const (
+	ModeCopy   = "copy"   // el destino recibe los cambios del origen; no se borra nada
+	ModeMirror = "mirror" // el destino se hace igual que el origen, borrando lo que sobre
+	ModeTwoWay = "twoway" // los cambios de cualquiera de las dos carpetas pasan a la otra
+)
+
+// Políticas de conflicto del modo bidireccional.
+const (
+	ConflictKeepBoth = "keep_both" // se conservan las dos versiones
+	ConflictAsk      = "ask"       // no se toca nada y se avisa
+	ConflictNewer    = "newer"     // gana la más reciente
+	ConflictPreferA  = "prefer_a"  // gana siempre el origen
+	ConflictPreferB  = "prefer_b"  // gana siempre el destino
+)
+
+// EffectiveMode devuelve el modo del par: el indicado, o, en configuraciones
+// anteriores a los modos, "mirror" si borraba en el destino y "copy" si no.
+func (p Pair) EffectiveMode() string {
+	if p.Mode != "" {
+		return p.Mode
+	}
+	if p.Delete {
+		return ModeMirror
+	}
+	return ModeCopy
 }

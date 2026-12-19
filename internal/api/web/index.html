@@ -125,11 +125,22 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   <label for="fDest">Carpeta de destino</label>
   <input id="fDest" type="text" autocomplete="off" spellcheck="false">
 
-  <label class="check" style="margin-top:14px">
-    <input id="fDelete" type="checkbox">
-    <span>Borrar en el destino lo que se elimine del origen<br>
-      <span class="hint">Si está desactivado, el destino conserva los archivos que borres en el origen.</span></span>
-  </label>
+  <label for="fMode" style="margin-top:14px">Modo</label>
+  <select id="fMode">
+    <option value="copy">Copiar: el destino recibe los cambios del origen; no se borra nada</option>
+    <option value="mirror">Espejo: el destino queda igual que el origen (lo que borres en el origen se borra en el destino)</option>
+    <option value="twoway">Bidireccional: los cambios de cualquiera de las dos carpetas pasan a la otra</option>
+  </select>
+  <div id="conflictBox">
+    <label for="fConflict">Si se cambia el mismo archivo en las dos carpetas</label>
+    <select id="fConflict">
+      <option value="keep_both">Conservar las dos versiones (la más antigua queda como copia de conflicto)</option>
+      <option value="newer">Quedarse con la más reciente</option>
+      <option value="prefer_a">Quedarse siempre con la del origen</option>
+      <option value="prefer_b">Quedarse siempre con la del destino</option>
+      <option value="ask">No tocar nada y avisar</option>
+    </select>
+  </div>
   <label class="check">
     <input id="fPaused" type="checkbox">
     <span>Pausar solo esta carpeta</span>
@@ -228,9 +239,13 @@ function renderPairs() {
     const head = el('div', { class: 'pair-head' },
       el('strong', {}, p.name),
       el('span', { class: 'badge ' + state }, LABEL[state] || state));
-    if (p.delete) {
+    const mode = p.mode || (p.delete ? 'mirror' : 'copy');
+    if (mode === 'mirror') {
       head.append(el('span', { class: 'badge warn',
-        title: 'Lo que borres en el origen también se borra en el destino' }, 'Borra en destino'));
+        title: 'Lo que borres en el origen también se borra en el destino' }, 'Espejo'));
+    } else if (mode === 'twoway') {
+      head.append(el('span', { class: 'badge warn',
+        title: 'Los cambios y los borrados pasan en los dos sentidos' }, 'Bidireccional'));
     }
     head.append(
       el('span', { class: 'spacer' }),
@@ -289,7 +304,9 @@ function editPair(i) {
   $('fName').value = p.name;
   $('fSource').value = p.source;
   $('fDest').value = p.destination;
-  $('fDelete').checked = !!p.delete;
+  $('fMode').value = p.mode || (p.delete ? 'mirror' : 'copy');
+  $('fConflict').value = p.conflict || 'keep_both';
+  updateModeUI();
   $('fPaused').checked = !!p.paused;
   $('fIgnore').value = (p.ignore || []).join('\n');
   $('dlgError').textContent = '';
@@ -309,6 +326,11 @@ async function removePair(i) {
   }
 }
 
+function updateModeUI() {
+  $('conflictBox').hidden = $('fMode').value !== 'twoway';
+}
+$('fMode').addEventListener('change', updateModeUI);
+
 $('add').addEventListener('click', () => editPair(-1));
 $('dlgCancel').addEventListener('click', () => $('dlg').close());
 
@@ -319,10 +341,17 @@ $('dlgSave').addEventListener('click', async () => {
     name: $('fName').value.trim(),
     source: $('fSource').value.trim(),
     destination: $('fDest').value.trim(),
-    delete: $('fDelete').checked,
+    mode: $('fMode').value,
+    conflict: $('fMode').value === 'twoway' ? $('fConflict').value : undefined,
+    delete: $('fMode').value === 'mirror',
     paused: $('fPaused').checked,
     ignore: lines($('fIgnore').value),
   };
+  const wasTwoWay = before && before.mode === 'twoway';
+  if (pair.mode === 'twoway' && !wasTwoWay &&
+      !confirm('En modo bidireccional, lo que borres en cualquiera de las dos carpetas se borra también en la otra\n' +
+               '(pasa por la papelera) y, si cambias el mismo archivo en las dos, se conservan las dos versiones.\n\n' +
+               'Las diferencias que ya existan entre las carpetas se tratarán como cambios en conflicto.\n\n¿Seguro que quieres activarlo?')) return;
   if (pair.delete && !(before && before.delete)) {
     if (!confirm('Con esta opción, cuando borres un archivo o una carpeta en el origen,\n' +
                  'también se borrará en el destino.\n\n¿Seguro que quieres activarla?')) return;

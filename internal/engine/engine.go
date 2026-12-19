@@ -14,7 +14,9 @@ import (
 	"syncer/internal/config"
 	"syncer/internal/ignore"
 	"syncer/internal/mirror"
+	"syncer/internal/planner"
 	"syncer/internal/scan"
+	"syncer/internal/state"
 	"syncer/internal/store"
 	"syncer/internal/trash"
 	"syncer/internal/watch"
@@ -38,6 +40,16 @@ type Job struct {
 	trashOn     bool
 	trashPolicy trash.Policy
 	trashState  *purgeState
+
+	mode     planner.Mode
+	conflict planner.ConflictPolicy
+	db       *state.DB // base de la sincronización (obligatoria en modo bidireccional)
+}
+
+// WithState devuelve una copia del trabajo que guarda y lee su base en db.
+func (j Job) WithState(db *state.DB) Job {
+	j.db = db
+	return j
 }
 
 // purgeState recuerda cuándo se limpió la papelera por última vez. Es un
@@ -78,12 +90,15 @@ func NewJob(p config.Pair, globalIgnore []string) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
+	mode := modeOf(p)
 	return Job{
 		ID:       p.ID,
 		Name:     p.Name,
 		Src:      p.Source,
 		Dst:      p.Destination,
-		Delete:   p.Delete,
+		Delete:   mode == planner.Mirror,
+		mode:     mode,
+		conflict: conflictPolicy(p.Conflict),
 		ignore:   m,
 		srcStore: store.NewLocal(p.Source),
 		dstStore: store.NewLocal(p.Destination),
@@ -117,6 +132,9 @@ func JobsFromConfig(cfg config.Config) ([]Job, error) {
 // Si el origen no se puede leer (p. ej. un disco desconectado) devuelve un
 // error sin tocar nada: un origen ilegible nunca significa "borrar el destino".
 func (j Job) SyncOnce(ctx context.Context, dryRun bool, logf Logf) (int, error) {
+	if j.mode == planner.TwoWay {
+		return j.syncTwoWay(ctx, dryRun, logf)
+	}
 	if !dryRun {
 		if err := j.dstStore.EnsureRoot(ctx); err != nil {
 			return 0, err
@@ -183,12 +201,18 @@ func (j Job) maybePurge(ctx context.Context, logf Logf) {
 		return
 	}
 
-	n, err := trash.Purge(ctx, j.dstStore, j.trashPolicy, time.Now())
-	switch {
-	case err != nil && ctx.Err() == nil:
-		logf("AVISO: no se pudo limpiar la papelera: %v", err)
-	case n > 0:
-		logf("Papelera: %d entradas antiguas eliminadas", n)
+	stores := []store.Store{j.dstStore}
+	if j.mode == planner.TwoWay {
+		stores = append(stores, j.srcStore) // en bidireccional las dos carpetas tienen papelera
+	}
+	for _, s := range stores {
+		n, err := trash.Purge(ctx, s, j.trashPolicy, time.Now())
+		switch {
+		case err != nil && ctx.Err() == nil:
+			logf("AVISO: no se pudo limpiar la papelera: %v", err)
+		case n > 0:
+			logf("Papelera: %d entradas antiguas eliminadas", n)
+		}
 	}
 }
 
@@ -201,7 +225,37 @@ func (j Job) Watch(ctx context.Context, debounce time.Duration, logf Logf) error
 		}
 		return err
 	}
-	return watch.Run(ctx, j.Src, debounce, onChange, logf)
+	return j.WatchAll(ctx, debounce, onChange, logf)
+}
+
+// WatchAll vigila lo que haga falta para este par y llama a onChange cuando hay
+// cambios: la carpeta de origen y, en modo bidireccional, también la de destino
+// (con las pasadas de los dos vigilantes serializadas).
+func (j Job) WatchAll(ctx context.Context, debounce time.Duration, onChange func() error, logf Logf) error {
+	if j.mode != planner.TwoWay {
+		return watch.Run(ctx, j.Src, debounce, onChange, logf)
+	}
+
+	var mu sync.Mutex
+	serial := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return onChange()
+	}
+
+	ctx2, cancel := context.WithCancel(ctx)
+	defer cancel()
+	roots := []string{j.Src, j.Dst}
+	errc := make(chan error, len(roots))
+	for _, r := range roots {
+		go func(r string) { errc <- watch.Run(ctx2, r, debounce, serial, logf) }(r)
+	}
+	err := <-errc // el primero que termine: por error o porque se canceló
+	cancel()
+	for i := 1; i < len(roots); i++ {
+		<-errc
+	}
+	return err
 }
 
 // Prefixed devuelve un logf que antepone el nombre del par a cada línea.

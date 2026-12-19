@@ -257,8 +257,10 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 | `fix/reintentos` | reintentos con espera creciente, log más claro, log UTF-8 con marca en Windows | hecha |
 | `feat/estado-sqlite` | `internal/state`, migraciones, recuperación, `base` y `pair_run`, ID estable de los pares | hecha |
 | `fix/ventana-unica` | un clic en el icono trae al frente la ventana abierta, `quick_check`, reintentos más espaciados | hecha |
-| `feat/planificador` | `internal/planner`: función pura a tres bandas, modos, conflictos | **en curso** |
-| `feat/bidireccional` | conectar el planificador al motor, vigilar ambos lados, evitar bucles, grabar la `base` | pendiente |
+| `feat/planificador` | `internal/planner`: función pura a tres bandas, modos, conflictos | hecha |
+| `feat/planificador` (cerrada) | — | hecha |
+| `feat/bidireccional-motor` | el motor usa el planificador en pares `twoway`: `base`, SHA-256, dos vigilantes, seguridad ante carpetas que desaparecen | **en curso** |
+| `feat/bidireccional-ui` | conflictos pendientes, papelera de las dos carpetas, reorganizar la ventana | pendiente |
 | `feat/webdav` | almacén WebDAV, sondeo, transferencias en paralelo, credenciales | pendiente |
 | `feat/conflictos-ui` | conflictos pendientes y restaurar en la interfaz, «Examinar» | pendiente |
 
@@ -269,3 +271,20 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 - Renombrados: de momento un renombrado se ve como borrado + creación; detectarlo por hash evitaría retransmitir archivos grandes.
 - Archivos abiertos o bloqueados (Office) durante la copia.
 - Relojes distintos entre equipos en modo bidireccional con carpetas locales en red.
+
+## 13. El motor bidireccional (fase 1)
+
+- **Configuración por par:** `mode` (`copy`, `mirror`, `twoway`; vacío = el de siempre según `delete`) y `conflict` (`keep_both`,
+  `newer`, `prefer_a`, `prefer_b`, `ask`). Los modos copiar y espejo siguen usando el motor v1; solo `twoway` pasa por el planificador.
+- **Una pasada** (`engine/twoway.go`): lee la `base` de SQLite, lista los dos lados, planifica, ejecuta las acciones con las mismas
+  piezas de siempre (`mirror.Apply`: papelera y versiones anteriores incluidas) y, al terminar, vuelve a listar y anota en la
+  `base` lo que ha quedado igual en los dos lados (salvo lo que falló o está en conflicto). Si se interrumpe, no toca la `base`:
+  la siguiente pasada llega al mismo resultado.
+- **Seguridad:** si una carpeta desaparece (disco desconectado) y ya hay `base`, la pasada falla sin recrearla ni borrar nada
+  (parecería que «se ha borrado todo»). Solo la primera sincronización crea el destino. Sin base de datos de estado, el modo
+  bidireccional se niega a funcionar.
+- **Vigilancia:** se vigilan las dos carpetas y las pasadas se serializan. No hay bucles porque una pasada sin cambios no escribe
+  nada: lo que escribe el motor provoca, como mucho, una pasada más que no encuentra trabajo.
+- **Conflictos:** con `ask` se registran en el log (`CONFLICTO …`) y no se toca nada; la lista persistente y su resolución en la
+  interfaz son la fase 2.
+- **Al pasar un par de espejo a bidireccional**, la `base` está vacía: lo que sea distinto en los dos lados se trata como conflicto.
