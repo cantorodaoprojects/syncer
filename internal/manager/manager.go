@@ -40,6 +40,7 @@ type PairStatus struct {
 	LastSync    int64  `json:"last_sync"` // segundos Unix de la última comprobación correcta; 0 si nunca
 	LastError   string `json:"last_error"`
 	LastActions int    `json:"last_actions"` // acciones realizadas en la última sincronización
+	Conflicts   int    `json:"conflicts"`   // conflictos pendientes de resolver
 }
 
 // Status es el estado de toda la aplicación.
@@ -58,6 +59,8 @@ type Manager struct {
 	db        *state.DB              // nil si no hay base de datos (o no se pudo abrir)
 	saved     map[string]state.Run   // resultados guardados de la última ejecución, por ID de par
 	warnOnce  sync.Once              // para avisar una sola vez si falla el guardado
+	locksMu   sync.Mutex             // protege locks
+	locks     map[string]*sync.Mutex // un candado por par: una pasada y una resolución a mano no se pisan
 
 	opMu sync.Mutex // serializa las operaciones: Start, Pause, Resume, Apply, Stop
 
@@ -364,7 +367,7 @@ func (m *Manager) resetStatusLocked() {
 		st := &PairStatus{Name: p.Name, State: StateIdle}
 		if prev, ok := old[key(p.Name)]; ok {
 			// Se conserva lo ya sabido (pausar o cambiar otra carpeta no lo borra).
-			st.LastSync, st.LastActions, st.LastError = prev.LastSync, prev.LastActions, prev.LastError
+			st.LastSync, st.LastActions, st.LastError, st.Conflicts = prev.LastSync, prev.LastActions, prev.LastError, prev.Conflicts
 		} else if run, ok := m.saved[p.ID]; ok && p.ID != "" {
 			// De la ejecución anterior: la última vez que se comprobó. El error no se
 			// recupera: puede estar resuelto y se volverá a ver en cuanto se sincronice.
@@ -395,13 +398,17 @@ func (m *Manager) runJob(ctx context.Context, j engine.Job, debounce time.Durati
 
 	onChange := func() error {
 		m.update(j.Name, func(s *PairStatus) { s.State = StateSyncing })
+		unlock := m.lockPair(j.ID)
 		n, err := j.SyncOnce(ctx, false, jlog)
+		unlock()
+		conflicts := m.countConflicts(j.ID)
 		if err != nil && ctx.Err() != nil {
 			return nil // detenido a mitad (pausa o cambio de configuración): no es un fallo
 		}
 		var snapshot PairStatus
 		m.update(j.Name, func(s *PairStatus) {
 			s.LastActions = n
+			s.Conflicts = conflicts
 			if err != nil {
 				s.State = StateError
 				s.LastError = err.Error()
@@ -449,7 +456,17 @@ func (m *Manager) jobFor(pair string) (engine.Job, error) {
 	cfg := m.Config()
 	for _, p := range cfg.Pairs {
 		if key(p.Name) == key(pair) {
-			return engine.NewJob(p, cfg.Ignore)
+			j, err := engine.NewJob(p, cfg.Ignore)
+			if err != nil {
+				return engine.Job{}, err
+			}
+			if ts := cfg.TrashSettings(); ts.Enabled {
+				j = j.WithTrash(engine.TrashPolicy(ts))
+			}
+			if m.db != nil {
+				j = j.WithState(m.db)
+			}
+			return j, nil
 		}
 	}
 	return engine.Job{}, fmt.Errorf("no existe la carpeta %q", pair)
@@ -501,4 +518,87 @@ func (m *Manager) TrashEmpty(ctx context.Context, pair string) (int, error) {
 		m.logf("[%s] Papelera vaciada (%d entradas)", j.Name, n)
 	}
 	return n, err
+}
+
+// ---------------------------------------------------------------- conflictos
+
+// lockPair bloquea las pasadas y resoluciones del par y devuelve la función que lo libera.
+func (m *Manager) lockPair(id string) func() {
+	if id == "" {
+		return func() {}
+	}
+	m.locksMu.Lock()
+	if m.locks == nil {
+		m.locks = map[string]*sync.Mutex{}
+	}
+	l, ok := m.locks[id]
+	if !ok {
+		l = &sync.Mutex{}
+		m.locks[id] = l
+	}
+	m.locksMu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+func (m *Manager) countConflicts(id string) int {
+	if m.db == nil || id == "" {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := m.db.ListConflicts(ctx, id)
+	if err != nil {
+		return 0
+	}
+	return len(list)
+}
+
+// ConflictInfo es un conflicto pendiente, tal como lo ve la interfaz.
+type ConflictInfo struct {
+	Path       string `json:"path"`
+	Reason     string `json:"reason"`
+	AInfo      string `json:"a_info"`
+	BInfo      string `json:"b_info"`
+	Detected   int64  `json:"detected"`   // segundos Unix
+	Resolvable bool   `json:"resolvable"` // se puede resolver desde la interfaz
+}
+
+// Conflicts lista los conflictos pendientes de un par.
+func (m *Manager) Conflicts(ctx context.Context, pair string) ([]ConflictInfo, error) {
+	j, err := m.jobFor(pair)
+	if err != nil {
+		return nil, err
+	}
+	if m.db == nil {
+		return nil, nil
+	}
+	list, err := m.db.ListConflicts(ctx, j.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ConflictInfo, 0, len(list))
+	for _, c := range list {
+		out = append(out, ConflictInfo{
+			Path: c.Path, Reason: c.Reason, AInfo: c.AInfo, BInfo: c.BInfo,
+			Detected: c.DetectedAt.Unix(), Resolvable: c.Kind == state.ConflictContent,
+		})
+	}
+	return out, nil
+}
+
+// ResolveConflict resuelve un conflicto a mano: choice es "a", "b" o "both".
+func (m *Manager) ResolveConflict(ctx context.Context, pair, path, choice string) error {
+	j, err := m.jobFor(pair)
+	if err != nil {
+		return err
+	}
+	unlock := m.lockPair(j.ID)
+	defer unlock()
+	if err := j.ResolveConflict(ctx, path, choice, j.Prefixed(m.logf)); err != nil {
+		return err
+	}
+	n := m.countConflicts(j.ID)
+	m.update(j.Name, func(s *PairStatus) { s.Conflicts = n })
+	return nil
 }

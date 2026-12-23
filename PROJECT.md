@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: motor bidireccional entre carpetas locales (versión 2).
+> Última actualización: conflictos pendientes y su resolución (versión 2).
 
 ## Objetivo
 
@@ -106,8 +106,10 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
 - [x] **Bidireccional, fase 1: el motor** (`feat/bidireccional-motor`): el motor usa el planificador en los pares `twoway`,
       lee y graba la `base`, compara contenido por SHA-256 cuando las fechas no sirven, vigila las dos carpetas y no
       recrea una carpeta que desaparece. Modo y política de conflictos por par (`mode`, `conflict` en `config.json`).
-- [ ] **Bidireccional, fase 2: la interfaz**: lista de conflictos pendientes, papelera de las dos carpetas, reorganizar la
-      ventana (papelera plegable, ajustes generales arriba).
+- [x] **Conflictos** (`feat/conflictos`): los conflictos pendientes se guardan en SQLite (migración 2), la interfaz los lista y
+      permite quedarse con el origen, con el destino o con las dos; los archivos vacíos ya no pasan por la papelera.
+- [ ] **Pulido de la interfaz** (`fix/interfaz-pulido`): papelera plegable (con búsqueda si hay más de 3), pausa/inhabilitar por
+      carpeta, selector de modo con iconos y leyenda, ajustes generales en dos columnas, papelera de las dos carpetas en bidireccional.
 - Ideas para la versión 3: **perfiles** de configuración (ver README).
 - [ ] Almacén WebDAV con sondeo periódico y transferencias en paralelo.
 - [ ] Interfaz: conflictos pendientes, restaurar de la papelera, botón «Examinar».

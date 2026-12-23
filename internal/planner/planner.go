@@ -72,10 +72,21 @@ const (
 	PreferB                        // gana siempre B
 )
 
+// Motivos de los conflictos (Action.Reason de las acciones Conflict).
+const (
+	ReasonBothChanged  = "los dos lados han cambiado"
+	ReasonTypeMismatch = "es un archivo en un lado y una carpeta en el otro"
+)
+
 // Options ajusta cómo se planifica.
 type Options struct {
 	Mode     Mode
 	Conflict ConflictPolicy
+
+	// Only, si no está vacío, limita la planificación a esa ruta (se usa para
+	// resolver un conflicto concreto). Los nombres de las copias de conflicto
+	// siguen comprobándose contra todo el contenido de a y b.
+	Only string
 
 	// Now da la fecha con la que se nombran las copias de conflicto.
 	Now time.Time
@@ -205,6 +216,9 @@ func (p *planner) run() ([]Action, error) {
 }
 
 func (p *planner) paths() []string {
+	if p.opts.Only != "" {
+		return []string{p.opts.Only}
+	}
 	set := make(map[string]struct{}, len(p.a)+len(p.b)+len(p.base))
 	for k := range p.a {
 		set[k] = struct{}{}
@@ -258,7 +272,7 @@ func (p *planner) decide(path string) error {
 
 func (p *planner) both(path string, a, b Entry, bs BaseEntry, hasBase bool) error {
 	if a.IsDir != b.IsDir {
-		p.conflicts = append(p.conflicts, Action{Kind: Conflict, Path: path, Reason: "es un archivo en un lado y una carpeta en el otro"})
+		p.conflicts = append(p.conflicts, Action{Kind: Conflict, Path: path, Reason: ReasonTypeMismatch})
 		p.blocked = append(p.blocked, path)
 		return nil
 	}
@@ -357,7 +371,7 @@ func (p *planner) resolve(path string, a, b Entry) {
 	aWins := !b.ModTime.After(a.ModTime) // A gana salvo que B sea estrictamente más reciente
 	switch p.opts.Conflict {
 	case Ask:
-		p.conflicts = append(p.conflicts, Action{Kind: Conflict, Path: path, Reason: "los dos lados han cambiado"})
+		p.conflicts = append(p.conflicts, Action{Kind: Conflict, Path: path, Reason: ReasonBothChanged})
 	case PreferA:
 		p.copy(CopyAToB, path, "los dos lados cambiaron: gana A")
 	case PreferB:

@@ -301,3 +301,32 @@ func TestApplyRestoresPreviousVersionWhenWriteFails(t *testing.T) {
 		t.Errorf("la versión devuelta ya no debería estar en la papelera: %+v", items)
 	}
 }
+
+func TestApplySkipsTheTrashForEmptyFiles(t *testing.T) {
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	write(t, dstRoot, "Nuevo documento.docx", "") // vacío: se borra sin más
+	write(t, dstRoot, "vacio.txt", "")            // vacío: se sobrescribe sin guardar nada
+	write(t, srcRoot, "vacio.txt", "ya con contenido")
+	write(t, dstRoot, "con-contenido.txt", "algo")
+	dst := store.NewLocal(dstRoot)
+
+	actions := []Action{{CopyFile, "vacio.txt"}, {Delete, "Nuevo documento.docx"}, {Delete, "con-contenido.txt"}}
+	res := Apply(context.Background(), store.NewLocal(srcRoot), dst, actions, trashOpts(), noLog)
+	if len(res.Errors) > 0 {
+		t.Fatalf("errores: %v", res.Errors)
+	}
+
+	items, err := trash.List(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Path != "con-contenido.txt" {
+		t.Errorf("solo el archivo con contenido debería ir a la papelera: %+v", items)
+	}
+	if _, err := os.Stat(filepath.Join(dstRoot, "Nuevo documento.docx")); !os.IsNotExist(err) {
+		t.Errorf("el archivo vacío debería haberse borrado, err = %v", err)
+	}
+	if got := read(t, dstRoot, "vacio.txt"); got != "ya con contenido" {
+		t.Errorf("vacio.txt = %q", got)
+	}
+}

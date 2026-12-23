@@ -259,8 +259,9 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 | `fix/ventana-unica` | un clic en el icono trae al frente la ventana abierta, `quick_check`, reintentos más espaciados | hecha |
 | `feat/planificador` | `internal/planner`: función pura a tres bandas, modos, conflictos | hecha |
 | `feat/planificador` (cerrada) | — | hecha |
-| `feat/bidireccional-motor` | el motor usa el planificador en pares `twoway`: `base`, SHA-256, dos vigilantes, seguridad ante carpetas que desaparecen | **en curso** |
-| `feat/bidireccional-ui` | conflictos pendientes, papelera de las dos carpetas, reorganizar la ventana | pendiente |
+| `feat/bidireccional-motor` | el motor usa el planificador en pares `twoway`: `base`, SHA-256, dos vigilantes, seguridad ante carpetas que desaparecen | hecha |
+| `feat/conflictos` | conflictos pendientes en SQLite, resolverlos a mano desde la interfaz, archivos vacíos fuera de la papelera | **en curso** |
+| `fix/interfaz-pulido` | plegables y búsqueda en la papelera, pausa por carpeta, selector de modo con iconos y leyenda, ajustes generales en dos columnas, papelera de las dos carpetas | pendiente |
 | `feat/webdav` | almacén WebDAV, sondeo, transferencias en paralelo, credenciales | pendiente |
 | `feat/conflictos-ui` | conflictos pendientes y restaurar en la interfaz, «Examinar» | pendiente |
 
@@ -285,6 +286,12 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
   bidireccional se niega a funcionar.
 - **Vigilancia:** se vigilan las dos carpetas y las pasadas se serializan. No hay bucles porque una pasada sin cambios no escribe
   nada: lo que escribe el motor provoca, como mucho, una pasada más que no encuentra trabajo.
-- **Conflictos:** con `ask` se registran en el log (`CONFLICTO …`) y no se toca nada; la lista persistente y su resolución en la
-  interfaz son la fase 2.
+- **Conflictos:** los que no se resuelven solos (política `ask`, o un archivo que es carpeta en el otro lado) se guardan en la tabla
+  `conflict` de SQLite, se avisa en el log solo la primera vez y la interfaz los lista. Se pueden resolver a mano
+  (`Job.ResolveConflict`): quedarse con el origen, con el destino o conservar las dos versiones (el planificador con
+  `Only: ruta`). Lo que se sobrescribe va a la papelera. Los conflictos archivo/carpeta no se resuelven desde la interfaz: al
+  arreglarlos a mano, el aviso desaparece en la siguiente pasada. Una pasada y una resolución a mano del mismo par no se pisan
+  (candado por par en el `Manager`).
+- **Archivos vacíos:** un archivo de 0 bytes que se borra o se sobrescribe no pasa por la papelera (no hay nada que conservar). Evita
+  que cada «Nuevo documento…» que Windows crea con el clic derecho y se renombra enseguida deje basura en la papelera.
 - **Al pasar un par de espejo a bidireccional**, la `base` está vacía: lo que sea distinto en los dos lados se trata como conflicto.

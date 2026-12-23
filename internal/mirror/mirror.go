@@ -230,7 +230,9 @@ func copyFile(ctx context.Context, src, dst store.Store, p string, opts Options,
 
 	backup := ""
 	if opts.Trash {
-		if e, err := dst.Stat(ctx, p); err == nil && !e.IsDir {
+		// Un archivo vacío no tiene nada que conservar (p. ej. el «Nuevo documento» que Windows
+		// crea con el clic derecho y que casi siempre se renombra enseguida).
+		if e, err := dst.Stat(ctx, p); err == nil && !e.IsDir && e.Size > 0 {
 			backup, err = trash.Move(ctx, dst, trash.KindVersions, p, now)
 			if err != nil {
 				return false, fmt.Errorf("guardando la versión anterior: %w", err)
@@ -258,7 +260,7 @@ func deleteEntry(ctx context.Context, dst store.Store, p string, opts Options, n
 			return false, nil
 		case err != nil:
 			return false, err
-		case !e.IsDir:
+		case !e.IsDir && e.Size > 0: // los archivos vacíos se borran sin más
 			_, err := trash.Move(ctx, dst, trash.KindDeleted, p, now)
 			return err == nil, err // si no se puede guardar en la papelera, NO se borra
 		}
