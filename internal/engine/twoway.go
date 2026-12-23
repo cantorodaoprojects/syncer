@@ -83,10 +83,13 @@ func (j Job) syncTwoWay(ctx context.Context, dryRun bool, logf Logf) (int, error
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	n, work := 0, false
 	for _, ac := range acts {
 		if ac.Kind.IsIO() {
 			n++
+		}
+		if ac.Kind != planner.Conflict {
+			work = true
 		}
 	}
 
@@ -98,14 +101,40 @@ func (j Job) syncTwoWay(ctx context.Context, dryRun bool, logf Logf) (int, error
 		}
 		return n, nil
 	}
-	if len(acts) == 0 {
-		return 0, nil
+
+	if err := j.saveConflicts(ctx, a, b, acts, logf); err != nil {
+		logf("AVISO: no se pudieron guardar los conflictos: %v", err)
+	}
+	if !work {
+		return 0, nil // nada que hacer (como mucho, conflictos pendientes)
 	}
 	defer j.maybePurge(ctx, logf)
 
+	failed, errs := j.execute(ctx, acts, logf)
+	if err := ctx.Err(); err != nil {
+		logf("Sincronización interrumpida")
+		return n, err // sin tocar la base: la próxima pasada llega al mismo resultado
+	}
+	if err := j.updateBase(ctx, old, failed); err != nil {
+		errs = append(errs, fmt.Errorf("guardando el estado: %w", err))
+	}
+	if n > 0 || len(errs) > 0 {
+		logf("Hecho: %d acciones, %d errores", n, len(errs))
+	}
+	if len(errs) > 0 {
+		return n, fmt.Errorf("%d acciones han fallado", len(errs))
+	}
+	return n, nil
+}
+
+// execute ejecuta las acciones de entrada/salida de un plan con las piezas de
+// siempre (papelera y versiones anteriores incluidas). Devuelve las rutas que
+// fallaron o siguen en conflicto, y los errores.
+func (j Job) execute(ctx context.Context, acts []planner.Action, logf Logf) (map[string]bool, []error) {
 	failed := map[string]bool{}
 	var errs []error
 	opts := mirror.Options{Trash: j.trashOn}
+
 	apply := func(src, dst store.Store, kind mirror.Kind, path, tag string) {
 		res := mirror.Apply(ctx, src, dst, []mirror.Action{{Kind: kind, Path: path}}, opts,
 			func(format string, args ...any) { logf("[%s] "+format, append([]any{tag}, args...)...) })
@@ -146,23 +175,96 @@ func (j Job) syncTwoWay(ctx context.Context, dryRun bool, logf Logf) (int, error
 		case planner.RenameB:
 			rename(j.dstStore, ac, "destino")
 		case planner.Conflict:
-			logf("CONFLICTO %s: %s", ac.Path, ac.Reason)
-			failed[ac.Path] = true
+			failed[ac.Path] = true // sigue sin resolver: no se anota en la base
 		}
 	}
+	return failed, errs
+}
 
-	if err := ctx.Err(); err != nil {
-		logf("Sincronización interrumpida")
-		return n, err // sin tocar la base: la próxima pasada lo resuelve igual
+// saveConflicts guarda los conflictos pendientes y avisa en el log solo de los nuevos.
+func (j Job) saveConflicts(ctx context.Context, a, b map[string]store.Entry, acts []planner.Action, logf Logf) error {
+	known, err := j.db.ListConflicts(ctx, j.ID)
+	if err != nil {
+		return err
 	}
-	if err := j.updateBase(ctx, old, failed); err != nil {
-		errs = append(errs, fmt.Errorf("guardando el estado: %w", err))
+	seen := make(map[string]bool, len(known))
+	for _, c := range known {
+		seen[c.Path] = true
 	}
-	logf("Hecho: %d acciones, %d errores", n, len(errs))
-	if len(errs) > 0 {
-		return n, fmt.Errorf("%d acciones han fallado", len(errs))
+
+	var list []state.Conflict
+	for _, ac := range acts {
+		if ac.Kind != planner.Conflict {
+			continue
+		}
+		kind := state.ConflictContent
+		if ac.Reason == planner.ReasonTypeMismatch {
+			kind = state.ConflictType
+		}
+		list = append(list, state.Conflict{
+			Path: ac.Path, Kind: kind, Reason: ac.Reason,
+			AInfo: describe(a, ac.Path), BInfo: describe(b, ac.Path),
+		})
+		if !seen[ac.Path] {
+			logf("CONFLICTO %s: %s", ac.Path, ac.Reason)
+		}
 	}
-	return n, nil
+	if len(list) == 0 && len(known) == 0 {
+		return nil
+	}
+	return j.db.SetConflicts(ctx, j.ID, list)
+}
+
+// ResolveConflict resuelve a mano un conflicto entre dos archivos: choice es "a"
+// (queda la versión del origen), "b" (la del destino) o "both" (se conservan las
+// dos, la más antigua como copia de conflicto). La versión que se sobrescribe va
+// a la papelera.
+func (j Job) ResolveConflict(ctx context.Context, path, choice string, logf Logf) error {
+	if j.db == nil || j.ID == "" {
+		return errors.New("falta la base de datos de estado")
+	}
+	ea, err := j.srcStore.Stat(ctx, path)
+	if err != nil {
+		return fmt.Errorf("el archivo ya no está en el origen: %w", err)
+	}
+	eb, err := j.dstStore.Stat(ctx, path)
+	if err != nil {
+		return fmt.Errorf("el archivo ya no está en el destino: %w", err)
+	}
+	if ea.IsDir || eb.IsDir {
+		return errors.New("es un archivo en un lado y una carpeta en el otro: arréglalo a mano y el aviso desaparecerá")
+	}
+
+	var acts []planner.Action
+	switch choice {
+	case "a":
+		acts = []planner.Action{{Kind: planner.CopyAToB, Path: path}}
+	case "b":
+		acts = []planner.Action{{Kind: planner.CopyBToA, Path: path}}
+	case "both":
+		a, err := j.srcStore.List(ctx, j.ignore.Match)
+		if err != nil {
+			return err
+		}
+		b, err := j.dstStore.List(ctx, j.ignore.Match)
+		if err != nil {
+			return err
+		}
+		acts, err = planner.Plan(a, b, nil, planner.Options{
+			Mode: planner.TwoWay, Conflict: planner.KeepBoth, Only: path,
+			Now: time.Now(), LabelA: "origen", LabelB: "destino",
+		})
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("opción no válida: %q", choice)
+	}
+
+	if _, errs := j.execute(ctx, acts, logf); len(errs) > 0 {
+		return fmt.Errorf("no se pudo resolver: %w", errs[0])
+	}
+	return j.db.DeleteConflict(ctx, j.ID, path)
 }
 
 // updateBase vuelve a mirar los dos lados y anota en la base lo que ha quedado
@@ -239,6 +341,30 @@ func absDuration(d time.Duration) time.Duration {
 		return -d
 	}
 	return d
+}
+
+// describe resume una versión de un archivo para mostrarla en la interfaz.
+func describe(m map[string]store.Entry, p string) string {
+	e, ok := m[p]
+	switch {
+	case !ok:
+		return "no existe"
+	case e.IsDir:
+		return "carpeta"
+	}
+	return fmt.Sprintf("%s · %s", humanSize(e.Size), e.ModTime.Local().Format("02/01/2006 15:04:05"))
+}
+
+func humanSize(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	case n < 1<<30:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%.2f GB", float64(n)/(1<<30))
 }
 
 // sameContent compara el contenido de un archivo en los dos almacenes por su SHA-256.

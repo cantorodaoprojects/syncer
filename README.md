@@ -18,6 +18,8 @@ mantiene una carpeta de destino como reflejo de una carpeta de origen dentro del
 - **Tres modos por carpeta:** *copiar* (el destino recibe los cambios; no se borra nada), *espejo* (el destino queda igual
   que el origen) y *bidireccional* (los cambios de cualquiera de las dos carpetas pasan a la otra; si se cambia el mismo
   archivo en las dos se conservan las dos versiones). El bidireccional es **experimental** y por ahora solo entre dos carpetas locales.
+- **Conflictos:** cuando no se pueden resolver solos (política «no tocar nada y avisar», o un archivo que es una carpeta en el otro
+  lado), quedan en una lista de la interfaz desde la que se elige qué versión se queda (la otra va a la papelera) o se conservan las dos.
 - **Papelera:** lo que se borra o se sobrescribe en el destino no se pierde. Se guarda en `.syncer/papelera` (archivos
   borrados) o `.syncer/versiones` (versiones anteriores), 30 días y 5 GB por carpeta por defecto, y se restaura desde la interfaz.
 - Patrones de exclusión (`*.tmp`, `node_modules/`…), globales y por carpeta. Por defecto ignora ficheros de bloqueo de Office, `Thumbs.db`, etc.
@@ -120,6 +122,7 @@ con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al
 
 ## Hoja de ruta
 
+- **Ahora:** pulido de la interfaz (papelera plegable con búsqueda, pausa por carpeta, selector de modo con iconos, ajustes en dos columnas).
 - **Versión 2 (en desarrollo):** papelera, estado persistente, bidireccional entre carpetas locales, gestión de conflictos en la
   interfaz y, más adelante, la nube mediante WebDAV.
 - **Versión 3 (ideas):**

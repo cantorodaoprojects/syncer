@@ -40,6 +40,16 @@ type source struct {
 // simple y más robusto que interpretar cada evento (renombrados, borrados,
 // carpetas nuevas...), y lo optimizaremos más adelante si hace falta.
 func Run(ctx context.Context, root string, debounce time.Duration, onChange func() error, logf func(format string, args ...any)) error {
+	return run(ctx, root, debounce, onChange, logf, false)
+}
+
+// RunWithoutInitial es como Run pero sin la sincronización inicial: para cuando
+// otro vigilante ya se ocupa de ella.
+func RunWithoutInitial(ctx context.Context, root string, debounce time.Duration, onChange func() error, logf func(format string, args ...any)) error {
+	return run(ctx, root, debounce, onChange, logf, true)
+}
+
+func run(ctx context.Context, root string, debounce time.Duration, onChange func() error, logf func(format string, args ...any), skipInitial bool) error {
 	src, err := newSource(root, logf)
 	if err != nil {
 		return err
@@ -72,7 +82,9 @@ func Run(ctx context.Context, root string, debounce time.Duration, onChange func
 		arm(d)
 	}
 
-	runSync() // la sincronización inicial
+	if !skipInitial {
+		runSync() // la sincronización inicial
+	}
 
 	for {
 		select {

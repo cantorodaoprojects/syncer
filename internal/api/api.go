@@ -93,6 +93,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/trash", s.auth(s.trashList))
 	mux.HandleFunc("POST /api/trash/restore", s.auth(s.trashRestore))
 	mux.HandleFunc("POST /api/trash/empty", s.auth(s.trashEmpty))
+	mux.HandleFunc("GET /api/conflicts", s.auth(s.conflictList))
+	mux.HandleFunc("POST /api/conflicts/resolve", s.auth(s.conflictResolve))
 	return mux
 }
 
@@ -222,4 +224,31 @@ func (s *Server) trashEmpty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"removed": n})
+}
+
+// ---------------------------------------------------------------- conflictos
+
+func (s *Server) conflictList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.m.Conflicts(r.Context(), r.URL.Query().Get("pair"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) conflictResolve(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pair   string `json:"pair"`
+		Path   string `json:"path"`
+		Choice string `json:"choice"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if err := s.m.ResolveConflict(r.Context(), req.Pair, req.Path, req.Choice); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

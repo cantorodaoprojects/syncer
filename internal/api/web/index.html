@@ -80,6 +80,12 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
     <p id="empty" class="hint" hidden>Todavía no hay ninguna carpeta. Pulsa «Añadir carpeta» para empezar.</p>
   </section>
 
+  <section id="conflictSection" hidden>
+    <h2>Conflictos pendientes</h2>
+    <p class="hint">Estos archivos se han cambiado en las dos carpetas. Elige qué versión se queda: la otra irá a la papelera.</p>
+    <div id="conflictList"></div>
+  </section>
+
   <section id="trashSection" hidden>
     <div class="row">
       <h2>Papelera</h2>
@@ -247,6 +253,9 @@ function renderPairs() {
       head.append(el('span', { class: 'badge warn',
         title: 'Los cambios y los borrados pasan en los dos sentidos' }, 'Bidireccional'));
     }
+    if (st.conflicts) {
+      head.append(el('span', { class: 'badge error' }, st.conflicts + (st.conflicts === 1 ? ' conflicto' : ' conflictos')));
+    }
     head.append(
       el('span', { class: 'spacer' }),
       el('button', { class: 'ghost', onclick: () => editPair(i) }, 'Editar'),
@@ -286,6 +295,7 @@ async function load() {
   renderSettings();
   renderTrashPairs();
   await loadTrash();
+  await loadConflicts();
 }
 
 async function saveConfig(next) {
@@ -294,6 +304,7 @@ async function saveConfig(next) {
   await refreshStatus();
   renderTrashPairs();
   loadTrash().catch(() => {});
+  loadConflicts().catch(() => {});
 }
 
 function editPair(i) {
@@ -396,6 +407,51 @@ $('toggle').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- papelera
 
+// ---------------------------------------------------------------- conflictos
+
+async function loadConflicts() {
+  const all = [];
+  for (const p of config.pairs) {
+    if ((p.mode || '') !== 'twoway') continue;
+    const data = await api('GET', '/api/conflicts?pair=' + encodeURIComponent(p.name));
+    for (const c of data.items || []) all.push(Object.assign({ pair: p.name }, c));
+  }
+  const box = $('conflictList');
+  box.replaceChildren();
+  $('conflictSection').hidden = all.length === 0;
+
+  for (const c of all) {
+    const card = el('div', { class: 'pair' },
+      el('div', { class: 'pair-head' },
+        el('strong', {}, c.path),
+        el('span', { class: 'badge warn' }, c.pair)),
+      el('div', { class: 'meta' }, 'Origen: ' + c.a_info),
+      el('div', { class: 'meta' }, 'Destino: ' + c.b_info));
+    if (c.resolvable) {
+      card.append(el('div', { class: 'row', style: 'margin:8px 0 0' },
+        el('button', { class: 'ghost', onclick: () => resolveConflict(c, 'a') }, 'Quedarme con el del origen'),
+        el('button', { class: 'ghost', onclick: () => resolveConflict(c, 'b') }, 'Quedarme con el del destino'),
+        el('button', { class: 'ghost', onclick: () => resolveConflict(c, 'both') }, 'Conservar las dos')));
+    } else {
+      card.append(el('div', { class: 'hint' }, c.reason + '. Arréglalo a mano y el aviso desaparecerá.'));
+    }
+    box.append(card);
+  }
+}
+
+async function resolveConflict(c, choice) {
+  if (choice !== 'both' && !confirm('Se quedará la versión elegida y la otra irá a la papelera.\n\n¿Continuar?')) return;
+  try {
+    await api('POST', '/api/conflicts/resolve', { pair: c.pair, path: c.path, choice });
+    toast('Conflicto resuelto');
+    await loadConflicts();
+    await loadTrash();
+    await refreshStatus();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 function fmtSize(n) {
   if (n < 1024) return n + ' B';
   if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
@@ -463,7 +519,7 @@ load().then(() => {
   setInterval(() => {
     refreshStatus().then(() => showBanner('')).catch((e) => showBanner('Sin conexión con Syncer: ' + e.message));
   }, 2000);
-  setInterval(() => { loadTrash().catch(() => {}); }, 10000);
+  setInterval(() => { loadTrash().catch(() => {}); loadConflicts().catch(() => {}); }, 10000);
 }).catch((e) => showBanner(e.message));
 </script>
 </body>

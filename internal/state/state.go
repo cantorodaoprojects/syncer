@@ -64,6 +64,18 @@ var migrations = [][]string{
 			updated_at   INTEGER NOT NULL DEFAULT 0
 		) WITHOUT ROWID`,
 	},
+	{ // 2: conflictos pendientes de resolver
+		`CREATE TABLE conflict (
+			pair        TEXT    NOT NULL,
+			path        TEXT    NOT NULL,
+			kind        TEXT    NOT NULL DEFAULT 'content',
+			reason      TEXT    NOT NULL DEFAULT '',
+			a_info      TEXT    NOT NULL DEFAULT '',
+			b_info      TEXT    NOT NULL DEFAULT '',
+			detected_at INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (pair, path)
+		) WITHOUT ROWID`,
+	},
 }
 
 // DB es la base de datos de estado. Es segura para usarla desde varias goroutines.
@@ -445,7 +457,7 @@ func (d *DB) PrunePairs(ctx context.Context, keep []string) (int, error) {
 
 	total := 0
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{"base", "pair_run"} {
+		for _, table := range []string{"base", "pair_run", "conflict"} {
 			res, err := tx.ExecContext(ctx, "DELETE FROM "+table+where, args...)
 			if err != nil {
 				return err
@@ -486,4 +498,87 @@ func fromUnix(s int64) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(s, 0).UTC()
+}
+
+// ---------------------------------------------------------------- conflictos
+
+// Tipos de conflicto.
+const (
+	ConflictContent = "content" // los dos lados han cambiado el mismo archivo
+	ConflictType    = "type"    // es un archivo en un lado y una carpeta en el otro
+)
+
+// Conflict es un conflicto pendiente de resolver.
+type Conflict struct {
+	Path         string
+	Kind         string // ConflictContent o ConflictType
+	Reason       string
+	AInfo, BInfo string // descripción legible de cada versión (tamaño y fecha)
+	DetectedAt   time.Time
+}
+
+// SetConflicts deja como conflictos pendientes de un par exactamente los de la
+// lista: añade los nuevos, actualiza los que siguen (conservando cuándo se
+// detectaron) y borra los que ya no están.
+func (d *DB) SetConflicts(ctx context.Context, pair string, list []Conflict) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if len(list) == 0 {
+			_, err := tx.ExecContext(ctx, "DELETE FROM conflict WHERE pair = ?", pair)
+			return err
+		}
+		args := []any{pair}
+		for _, c := range list {
+			args = append(args, c.Path)
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(list)), ",")
+		if _, err := tx.ExecContext(ctx, "DELETE FROM conflict WHERE pair = ? AND path NOT IN ("+marks+")", args...); err != nil {
+			return err
+		}
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT INTO conflict (pair, path, kind, reason, a_info, b_info, detected_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (pair, path) DO UPDATE SET
+			  kind = excluded.kind, reason = excluded.reason,
+			  a_info = excluded.a_info, b_info = excluded.b_info`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		now := time.Now().Unix()
+		for _, c := range list {
+			if _, err := stmt.ExecContext(ctx, pair, c.Path, c.Kind, c.Reason, c.AInfo, c.BInfo, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ListConflicts devuelve los conflictos pendientes de un par, ordenados por ruta.
+func (d *DB) ListConflicts(ctx context.Context, pair string) ([]Conflict, error) {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT path, kind, reason, a_info, b_info, detected_at
+		FROM conflict WHERE pair = ? ORDER BY path`, pair)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Conflict
+	for rows.Next() {
+		var c Conflict
+		var at int64
+		if err := rows.Scan(&c.Path, &c.Kind, &c.Reason, &c.AInfo, &c.BInfo, &at); err != nil {
+			return nil, err
+		}
+		c.DetectedAt = fromUnix(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// DeleteConflict quita un conflicto (ya resuelto).
+func (d *DB) DeleteConflict(ctx context.Context, pair, path string) error {
+	_, err := d.sql.ExecContext(ctx, "DELETE FROM conflict WHERE pair = ? AND path = ?", pair, path)
+	return err
 }

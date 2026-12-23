@@ -227,3 +227,105 @@ func TestTwoWayWatchesBothFolders(t *testing.T) {
 	writeAt(t, dst, "desde-destino.txt", "2", base0)
 	eventually(t, "archivo del destino en el origen", func() bool { return exists(src, "desde-destino.txt") })
 }
+
+func listConflicts(t *testing.T, db *state.DB) []state.Conflict {
+	t.Helper()
+	list, err := db.ListConflicts(context.Background(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+// makeAskConflict deja el archivo f.txt cambiado de forma distinta en los dos lados.
+func makeAskConflict(t *testing.T, job Job, src, dst string) {
+	t.Helper()
+	writeAt(t, src, "f.txt", "base", base0)
+	writeAt(t, dst, "f.txt", "base", base0)
+	runOnce(t, job)
+	writeAt(t, src, "f.txt", "cambio A", base0.Add(time.Minute))
+	writeAt(t, dst, "f.txt", "cambio B distinto", base0.Add(2*time.Minute))
+}
+
+func TestTwoWayAskPersistsTheConflictAndItCanBeResolved(t *testing.T) {
+	job, src, dst, db := newTwoWayJob(t, "ask")
+	makeAskConflict(t, job, src, dst)
+
+	runOnce(t, job)
+	runOnce(t, job) // una segunda pasada no lo duplica
+	list := listConflicts(t, db)
+	if len(list) != 1 || list[0].Path != "f.txt" || list[0].Kind != state.ConflictContent || list[0].AInfo == "" || list[0].BInfo == "" {
+		t.Fatalf("conflictos guardados: %+v", list)
+	}
+
+	if err := job.ResolveConflict(context.Background(), "f.txt", "b", noLog); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, src, "f.txt") != "cambio B distinto" || readFile(t, dst, "f.txt") != "cambio B distinto" {
+		t.Error("tras elegir el destino, las dos carpetas deberían tener su versión")
+	}
+	if list := listConflicts(t, db); len(list) != 0 {
+		t.Errorf("el conflicto debería haberse borrado: %+v", list)
+	}
+	if n := runOnce(t, job); n != 0 {
+		t.Errorf("tras resolver no debería quedar nada por hacer, planificó %d", n)
+	}
+	if base, _ := db.ListBase(context.Background(), "p1"); base["f.txt"].B.Size != int64(len("cambio B distinto")) {
+		t.Errorf("la base debería recoger la versión elegida: %+v", base["f.txt"])
+	}
+}
+
+func TestResolveConflictKeepingBoth(t *testing.T) {
+	job, src, dst, db := newTwoWayJob(t, "ask")
+	makeAskConflict(t, job, src, dst)
+	runOnce(t, job)
+
+	if err := job.ResolveConflict(context.Background(), "f.txt", "both", noLog); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{src, dst} {
+		if got := readFile(t, root, "f.txt"); got != "cambio B distinto" {
+			t.Errorf("%s: f.txt = %q, debería quedarse la más reciente", root, got)
+		}
+		copies := conflictCopies(t, root)
+		if len(copies) != 1 || readFile(t, root, copies[0]) != "cambio A" {
+			t.Errorf("%s: debería haber una copia de conflicto con la versión antigua: %v", root, copies)
+		}
+	}
+	if list := listConflicts(t, db); len(list) != 0 {
+		t.Errorf("el conflicto debería haberse borrado: %+v", list)
+	}
+}
+
+func TestResolveConflictRejectsBadInput(t *testing.T) {
+	job, src, dst, _ := newTwoWayJob(t, "ask")
+	makeAskConflict(t, job, src, dst)
+	runOnce(t, job)
+
+	if err := job.ResolveConflict(context.Background(), "f.txt", "raro", noLog); err == nil {
+		t.Error("una opción desconocida debería dar error")
+	}
+	if err := job.ResolveConflict(context.Background(), "no-existe.txt", "a", noLog); err == nil {
+		t.Error("un archivo que no existe debería dar error")
+	}
+	if readFile(t, src, "f.txt") != "cambio A" || readFile(t, dst, "f.txt") != "cambio B distinto" {
+		t.Error("los errores no deben tocar los archivos")
+	}
+}
+
+func TestTypeConflictIsStoredButNotResolvableFromHere(t *testing.T) {
+	job, src, dst, db := newTwoWayJob(t, "")
+	write(t, src, "x", "soy un archivo")
+	if err := os.MkdirAll(filepath.Join(dst, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runOnce(t, job)
+	list := listConflicts(t, db)
+	if len(list) != 1 || list[0].Kind != state.ConflictType {
+		t.Fatalf("debería haber un conflicto de tipo: %+v", list)
+	}
+	if err := job.ResolveConflict(context.Background(), "x", "a", noLog); err == nil {
+		t.Error("un conflicto archivo/carpeta no se resuelve desde aquí")
+	}
+}

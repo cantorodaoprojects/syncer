@@ -247,8 +247,15 @@ func (j Job) WatchAll(ctx context.Context, debounce time.Duration, onChange func
 	defer cancel()
 	roots := []string{j.Src, j.Dst}
 	errc := make(chan error, len(roots))
-	for _, r := range roots {
-		go func(r string) { errc <- watch.Run(ctx2, r, debounce, serial, logf) }(r)
+	for i, r := range roots {
+		first := i == 0
+		go func(root string) {
+			if first {
+				errc <- watch.Run(ctx2, root, debounce, serial, logf)
+			} else { // la pasada inicial ya la hace el primero
+				errc <- watch.RunWithoutInitial(ctx2, root, debounce, serial, logf)
+			}
+		}(r)
 	}
 	err := <-errc // el primero que termine: por error o porque se canceló
 	cancel()
