@@ -187,7 +187,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
-	items, err := s.m.TrashList(r.Context(), r.URL.Query().Get("pair"))
+	items, err := s.m.TrashList(r.Context(), r.URL.Query().Get("pair"), r.URL.Query().Get("side"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -198,12 +198,13 @@ func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
 func (s *Server) trashRestore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Pair string `json:"pair"`
+		Side string `json:"side"`
 		ID   string `json:"id"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	restored, err := s.m.TrashRestore(r.Context(), req.Pair, req.ID)
+	restored, err := s.m.TrashRestore(r.Context(), req.Pair, req.Side, req.ID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -214,11 +215,12 @@ func (s *Server) trashRestore(w http.ResponseWriter, r *http.Request) {
 func (s *Server) trashEmpty(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Pair string `json:"pair"`
+		Side string `json:"side"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	n, err := s.m.TrashEmpty(r.Context(), req.Pair)
+	n, err := s.m.TrashEmpty(r.Context(), req.Pair, req.Side)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

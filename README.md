@@ -122,7 +122,7 @@ con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al
 
 ## Hoja de ruta
 
-- **Ahora:** pulido de la interfaz (papelera plegable con búsqueda, pausa por carpeta, selector de modo con iconos, ajustes en dos columnas).
+- **Siguiente:** la nube mediante WebDAV (empezando por Scramble), sobre el motor y los conflictos ya terminados.
 - **Versión 2 (en desarrollo):** papelera, estado persistente, bidireccional entre carpetas locales, gestión de conflictos en la
   interfaz y, más adelante, la nube mediante WebDAV.
 - **Versión 3 (ideas):**
@@ -131,11 +131,7 @@ con barra al final (`node_modules/`) solo para carpetas; con barra en medio o al
 
 ## Limitaciones conocidas
 
-- En modo bidireccional, la sección «Papelera» de la interfaz solo muestra la papelera de la carpeta de destino; la de la carpeta
-  de origen está en su `.syncer` (se atenderá en la siguiente fase).
-- `.syncer` es una carpeta reservada de cada destino: no se sincroniza ni se puede usar para tus archivos.
-
-- Solo un sentido (origen → destino): los cambios hechos en el destino no vuelven al origen.
+- En los modos copiar y espejo, los cambios que hagas en el destino no vuelven al origen (el modo bidireccional sí los trae).
 - Mientras `syncerd` vigila una carpeta, esa carpeta raíz no se puede borrar ni renombrar (las de dentro, sí).
 - Tras un cambio en el origen se vuelve a comparar todo el árbol; en carpetas enormes será lento. Se optimizará más adelante.
 - Los enlaces simbólicos no se sincronizan.

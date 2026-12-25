@@ -260,8 +260,8 @@ Pendiente en una tercera versión de la sonda: probar `LOCK`/`UNLOCK`, propiedad
 | `feat/planificador` | `internal/planner`: función pura a tres bandas, modos, conflictos | hecha |
 | `feat/planificador` (cerrada) | — | hecha |
 | `feat/bidireccional-motor` | el motor usa el planificador en pares `twoway`: `base`, SHA-256, dos vigilantes, seguridad ante carpetas que desaparecen | hecha |
-| `feat/conflictos` | conflictos pendientes en SQLite, resolverlos a mano desde la interfaz, archivos vacíos fuera de la papelera | **en curso** |
-| `fix/interfaz-pulido` | plegables y búsqueda en la papelera, pausa por carpeta, selector de modo con iconos y leyenda, ajustes generales en dos columnas, papelera de las dos carpetas | pendiente |
+| `feat/conflictos` | conflictos pendientes en SQLite, resolverlos a mano desde la interfaz, archivos vacíos fuera de la papelera | hecha |
+| `fix/interfaz-pulido` | plegables y búsqueda en la papelera, pausa por carpeta, selector de modo con iconos y leyenda, ajustes generales en dos columnas, papelera de las dos carpetas | **en curso** |
 | `feat/webdav` | almacén WebDAV, sondeo, transferencias en paralelo, credenciales | pendiente |
 | `feat/conflictos-ui` | conflictos pendientes y restaurar en la interfaz, «Examinar» | pendiente |
 

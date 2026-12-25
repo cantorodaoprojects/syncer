@@ -72,6 +72,9 @@ func (j Job) WithTrash(p trash.Policy) Job {
 func (j Job) SrcStore() store.Store { return j.srcStore }
 func (j Job) DstStore() store.Store { return j.dstStore }
 
+// TwoWay dice si el par es bidireccional.
+func (j Job) TwoWay() bool { return j.mode == planner.TwoWay }
+
 // TrashPolicy convierte la configuración de la papelera en una política de limpieza.
 func TrashPolicy(c config.TrashConfig) trash.Policy {
 	return trash.Policy{

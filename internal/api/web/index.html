@@ -17,43 +17,62 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
 header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; background: var(--card);
   border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 1; }
 h1 { font-size: 20px; margin: 0; }
 h2 { font-size: 16px; margin: 0; }
 .spacer { flex: 1; }
-main { max-width: 860px; margin: 0 auto; padding: 24px; display: grid; gap: 24px; }
-section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; }
-.row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+main { max-width: 900px; margin: 0 auto; padding: 20px 24px; display: grid; gap: 18px; }
+section, details.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; }
+summary { cursor: pointer; font-weight: 600; font-size: 16px; }
+.row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
   background: var(--card); color: var(--text); cursor: pointer; }
-button:hover { border-color: var(--accent); }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.ghost { padding: 3px 10px; font-size: 14px; }
 button.danger:hover { border-color: var(--err); color: var(--err); }
+select { font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 .badge { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 13px; border: 1px solid currentColor; }
 .badge.idle { color: var(--ok); }
 .badge.syncing { color: var(--accent); }
 .badge.paused { color: var(--pause); }
 .badge.error { color: var(--err); }
 .badge.warn { color: var(--warn); }
-.pair { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+.badge.mode { color: var(--muted); }
+.pair { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+.pair.paused { opacity: .75; }
 .pair-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .paths { color: var(--muted); word-break: break-all; margin-top: 4px; }
 .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
 pre.error { color: var(--err); white-space: pre-wrap; margin: 6px 0 0; font: 13px/1.4 ui-monospace, Consolas, monospace; }
 label { display: block; margin-top: 12px; font-weight: 600; }
-label.check { font-weight: normal; display: flex; gap: 8px; align-items: flex-start; }
+label.check { font-weight: normal; display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; }
 label.check input { margin-top: 5px; }
 .hint { color: var(--muted); font-size: 13px; font-weight: normal; }
 input[type=text], input[type=number], textarea { width: 100%; font: inherit; padding: 6px 8px; margin-top: 4px;
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
-dialog { width: min(560px, 94vw); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
-  background: var(--card); color: var(--text); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 10px; }
+.cols label, .two label { margin-top: 0; }
+.stack > * + * { margin-top: 10px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 720px) { .cols, .two { grid-template-columns: 1fr; } }
+.help { position: relative; display: inline-block; width: 18px; height: 18px; line-height: 16px; text-align: center;
+  border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 12px; font-weight: 600;
+  cursor: help; margin-left: 6px; vertical-align: middle; }
+.help .tip { display: none; position: absolute; left: 0; top: 24px; z-index: 5; width: 340px; padding: 10px 12px;
+  background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.25); text-align: left; font-weight: normal; font-size: 13px; line-height: 1.45; }
+.help:hover .tip, .help:focus .tip { display: block; }
+.scroll { max-height: 320px; overflow: auto; }
+dialog { width: min(580px, 94vw); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
+  background: var(--card); color: var(--text); overflow: visible; }
 dialog::backdrop { background: rgba(0, 0, 0, .45); }
-.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 #dlgError { color: var(--err); white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
 #banner { display: none; padding: 10px 24px; background: var(--err); color: #fff; }
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text);
@@ -70,6 +89,33 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 </header>
 
 <main>
+  <details id="general" class="card" open>
+    <summary>Ajustes generales</summary>
+    <div class="cols">
+      <div>
+        <label for="globalIgnore">Patrones que se ignoran en todas las carpetas
+          <span class="hint">(uno por línea, p. ej. <code>*.tmp</code> o <code>node_modules/</code>)</span></label>
+        <textarea id="globalIgnore" rows="6" spellcheck="false"></textarea>
+      </div>
+      <div class="stack">
+        <label for="debounce">Espera antes de sincronizar
+          <span class="hint">(ms; agrupa ráfagas de cambios, entre 50 y 60000)</span></label>
+        <input id="debounce" type="number" min="50" max="60000" step="50">
+        <label class="check">
+          <input id="trashEnabled" type="checkbox">
+          <span>Guardar en una papelera lo que se borre o se sobrescriba</span>
+        </label>
+        <div class="two">
+          <label for="trashDays">Días que se conserva <span class="hint">(0 = sin límite)</span>
+            <input id="trashDays" type="number" min="0" max="3650"></label>
+          <label for="trashMB">Tamaño máximo, en MB <span class="hint">(0 = sin límite)</span>
+            <input id="trashMB" type="number" min="0"></label>
+        </div>
+      </div>
+    </div>
+    <div class="actions"><button id="saveGeneral" class="primary">Guardar ajustes</button></div>
+  </details>
+
   <section>
     <div class="row">
       <h2>Carpetas sincronizadas</h2>
@@ -89,33 +135,22 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   <section id="trashSection" hidden>
     <div class="row">
       <h2>Papelera</h2>
+      <span id="trashCount" class="hint"></span>
       <span class="spacer"></span>
-      <select id="trashPair" aria-label="Carpeta"></select>
+      <select id="trashPair" aria-label="Carpeta sincronizada"></select>
+      <select id="trashSide" aria-label="Papelera de" hidden>
+        <option value="dst">Papelera del destino</option>
+        <option value="src">Papelera del origen</option>
+      </select>
       <button id="trashEmpty" class="ghost danger">Vaciar</button>
     </div>
-    <p class="hint">Aquí van los archivos que se borran o se sobrescriben en la carpeta de destino.
-      «Restaurar» los devuelve a la carpeta de origen; la siguiente sincronización los copia de nuevo al destino.</p>
+    <p class="hint">Archivos borrados o sobrescritos. «Restaurar» los devuelve a su carpeta (en copiar y espejo, al origen).</p>
     <div id="trashList"></div>
-    <p id="trashNone" class="hint" hidden>La papelera de esta carpeta está vacía.</p>
-  </section>
-
-  <section>
-    <h2>Ajustes generales</h2>
-    <label for="globalIgnore">Patrones que se ignoran en todas las carpetas
-      <span class="hint">(uno por línea; por ejemplo <code>*.tmp</code> o <code>node_modules/</code>)</span></label>
-    <textarea id="globalIgnore" rows="6" spellcheck="false"></textarea>
-    <label for="debounce">Espera antes de sincronizar, en milisegundos
-      <span class="hint">(agrupa ráfagas de cambios; entre 50 y 60000)</span></label>
-    <input id="debounce" type="number" min="50" max="60000" step="50">
-    <label class="check" style="margin-top:14px">
-      <input id="trashEnabled" type="checkbox">
-      <span>Guardar en una papelera lo que se borre o se sobrescriba en el destino</span>
-    </label>
-    <label for="trashDays">Días que se conserva <span class="hint">(0 = sin límite)</span></label>
-    <input id="trashDays" type="number" min="0" max="3650">
-    <label for="trashMB">Tamaño máximo de la papelera por carpeta, en MB <span class="hint">(0 = sin límite)</span></label>
-    <input id="trashMB" type="number" min="0">
-    <div class="actions"><button id="saveGeneral" class="primary">Guardar ajustes</button></div>
+    <p id="trashNone" class="hint" hidden>La papelera está vacía.</p>
+    <div id="trashTools" hidden>
+      <button id="trashToggle" class="ghost">Mostrar todos</button>
+      <input id="trashFilter" type="text" placeholder="Filtrar por nombre…" autocomplete="off">
+    </div>
   </section>
 </main>
 
@@ -131,22 +166,40 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   <label for="fDest">Carpeta de destino</label>
   <input id="fDest" type="text" autocomplete="off" spellcheck="false">
 
-  <label for="fMode" style="margin-top:14px">Modo</label>
+  <label for="fMode">Modo
+    <span class="help" tabindex="0" aria-label="Qué hace cada modo">?
+      <span class="tip">
+        <b>📋 Copiar</b>: el destino recibe los cambios del origen; no se borra nada.<br>
+        <b>🪞 Espejo</b>: el destino queda igual que el origen; lo que borres en el origen se borra en el destino.<br>
+        <b>⇄ Bidireccional</b>: los cambios de cualquiera de las dos carpetas pasan a la otra, incluidos los borrados.
+      </span>
+    </span>
+  </label>
   <select id="fMode">
-    <option value="copy">Copiar: el destino recibe los cambios del origen; no se borra nada</option>
-    <option value="mirror">Espejo: el destino queda igual que el origen (lo que borres en el origen se borra en el destino)</option>
-    <option value="twoway">Bidireccional: los cambios de cualquiera de las dos carpetas pasan a la otra</option>
+    <option value="copy">📋 Copiar</option>
+    <option value="mirror">🪞 Espejo</option>
+    <option value="twoway">⇄ Bidireccional</option>
   </select>
+
   <div id="conflictBox">
-    <label for="fConflict">Si se cambia el mismo archivo en las dos carpetas</label>
+    <label for="fConflict">Si se cambia el mismo archivo en las dos carpetas
+      <span class="help" tabindex="0" aria-label="Qué hace cada opción">?
+        <span class="tip">
+          <b>Conservar las dos</b>: la versión más antigua queda como «copia de conflicto» junto a la otra.<br>
+          <b>La más reciente</b> / <b>Siempre origen</b> / <b>Siempre destino</b>: gana esa versión y la otra va a la papelera.<br>
+          <b>Preguntar</b>: no se toca nada y el archivo aparece en «Conflictos pendientes».
+        </span>
+      </span>
+    </label>
     <select id="fConflict">
-      <option value="keep_both">Conservar las dos versiones (la más antigua queda como copia de conflicto)</option>
-      <option value="newer">Quedarse con la más reciente</option>
-      <option value="prefer_a">Quedarse siempre con la del origen</option>
-      <option value="prefer_b">Quedarse siempre con la del destino</option>
-      <option value="ask">No tocar nada y avisar</option>
+      <option value="keep_both">Conservar las dos</option>
+      <option value="newer">La más reciente</option>
+      <option value="prefer_a">Siempre la del origen</option>
+      <option value="prefer_b">Siempre la del destino</option>
+      <option value="ask">Preguntar</option>
     </select>
   </div>
+
   <label class="check">
     <input id="fPaused" type="checkbox">
     <span>Pausar solo esta carpeta</span>
@@ -154,7 +207,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 
   <label for="fIgnore">Patrones a ignorar solo en esta carpeta
     <span class="hint">(uno por línea; se suman a los generales)</span></label>
-  <textarea id="fIgnore" rows="4" spellcheck="false"></textarea>
+  <textarea id="fIgnore" rows="3" spellcheck="false"></textarea>
 
   <div id="dlgError"></div>
   <div class="actions">
@@ -171,10 +224,20 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 const token = decodeURIComponent(location.hash.slice(1));
 const $ = (id) => document.getElementById(id);
 const LABEL = { idle: 'Al día', syncing: 'Sincronizando…', paused: 'Pausado', error: 'Error' };
+const MODE_ICON = { copy: '📋', mirror: '🪞', twoway: '⇄' };
+const MODE_NAME = { copy: 'Copiar', mirror: 'Espejo', twoway: 'Bidireccional' };
+const MODE_TIP = {
+  copy: 'El destino recibe los cambios del origen; no se borra nada',
+  mirror: 'El destino queda igual que el origen: lo que borres en el origen se borra en el destino',
+  twoway: 'Los cambios y los borrados pasan en los dos sentidos',
+};
 
 let config = null;
 let status = null;
 let editIndex = -1;
+
+let trashAll = [];
+let trashExpanded = false;
 
 // Crea un elemento DOM; los textos se insertan como texto, nunca como HTML.
 function el(tag, attrs, ...children) {
@@ -226,6 +289,19 @@ function fmtWhen(unix) {
   return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString();
 }
 
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+function modeOf(p) {
+  return p.mode || (p.delete ? 'mirror' : 'copy');
+}
+
+// ---------------------------------------------------------------- cabecera y carpetas
+
 function renderHeader() {
   const badge = $('state');
   badge.textContent = LABEL[status.state] || status.state;
@@ -241,31 +317,26 @@ function renderPairs() {
   config.pairs.forEach((p, i) => {
     const st = status.pairs.find((s) => s.name === p.name) || {};
     const state = st.state || 'idle';
+    const mode = modeOf(p);
 
     const head = el('div', { class: 'pair-head' },
       el('strong', {}, p.name),
-      el('span', { class: 'badge ' + state }, LABEL[state] || state));
-    const mode = p.mode || (p.delete ? 'mirror' : 'copy');
-    if (mode === 'mirror') {
-      head.append(el('span', { class: 'badge warn',
-        title: 'Lo que borres en el origen también se borra en el destino' }, 'Espejo'));
-    } else if (mode === 'twoway') {
-      head.append(el('span', { class: 'badge warn',
-        title: 'Los cambios y los borrados pasan en los dos sentidos' }, 'Bidireccional'));
-    }
+      el('span', { class: 'badge ' + state }, LABEL[state] || state),
+      el('span', { class: 'badge ' + (mode === 'copy' ? 'mode' : 'warn'), title: MODE_TIP[mode] },
+        MODE_ICON[mode] + ' ' + MODE_NAME[mode]));
     if (st.conflicts) {
       head.append(el('span', { class: 'badge error' }, st.conflicts + (st.conflicts === 1 ? ' conflicto' : ' conflictos')));
     }
     head.append(
       el('span', { class: 'spacer' }),
+      el('button', { class: 'ghost', onclick: () => togglePair(i) }, p.paused ? 'Reanudar' : 'Pausar'),
       el('button', { class: 'ghost', onclick: () => editPair(i) }, 'Editar'),
       el('button', { class: 'ghost danger', onclick: () => removePair(i) }, 'Quitar'));
 
-    const card = el('div', { class: 'pair' }, head,
-      el('div', { class: 'paths' }, p.source, ' → ', p.destination));
+    const card = el('div', { class: 'pair' + (p.paused ? ' paused' : '') }, head,
+      el('div', { class: 'paths' }, p.source, mode === 'twoway' ? ' ⇄ ' : ' → ', p.destination));
     if (st.last_sync) {
-      card.append(el('div', { class: 'meta' },
-        'Última comprobación: ' + fmtWhen(st.last_sync)));
+      card.append(el('div', { class: 'meta' }, 'Última comprobación: ' + fmtWhen(st.last_sync)));
     }
     if (st.last_error) {
       card.append(el('pre', { class: 'error' }, st.last_error));
@@ -307,21 +378,15 @@ async function saveConfig(next) {
   loadConflicts().catch(() => {});
 }
 
-function editPair(i) {
-  editIndex = i;
-  const p = i >= 0 ? config.pairs[i]
-    : { name: '', source: '', destination: '', delete: false, paused: false, ignore: [] };
-  $('dlgTitle').textContent = i >= 0 ? 'Editar carpeta' : 'Añadir carpeta';
-  $('fName').value = p.name;
-  $('fSource').value = p.source;
-  $('fDest').value = p.destination;
-  $('fMode').value = p.mode || (p.delete ? 'mirror' : 'copy');
-  $('fConflict').value = p.conflict || 'keep_both';
-  updateModeUI();
-  $('fPaused').checked = !!p.paused;
-  $('fIgnore').value = (p.ignore || []).join('\n');
-  $('dlgError').textContent = '';
-  $('dlg').showModal();
+async function togglePair(i) {
+  const next = structuredClone(config);
+  next.pairs[i].paused = !next.pairs[i].paused;
+  try {
+    await saveConfig(next);
+    toast(next.pairs[i].paused ? 'Carpeta en pausa' : 'Carpeta reanudada');
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 async function removePair(i) {
@@ -337,36 +402,56 @@ async function removePair(i) {
   }
 }
 
+// ---------------------------------------------------------------- formulario de carpeta
+
 function updateModeUI() {
   $('conflictBox').hidden = $('fMode').value !== 'twoway';
 }
-$('fMode').addEventListener('change', updateModeUI);
 
+function editPair(i) {
+  editIndex = i;
+  const p = i >= 0 ? config.pairs[i]
+    : { name: '', source: '', destination: '', delete: false, paused: false, ignore: [] };
+  $('dlgTitle').textContent = i >= 0 ? 'Editar carpeta' : 'Añadir carpeta';
+  $('fName').value = p.name;
+  $('fSource').value = p.source;
+  $('fDest').value = p.destination;
+  $('fMode').value = modeOf(p);
+  $('fConflict').value = p.conflict || 'keep_both';
+  $('fPaused').checked = !!p.paused;
+  $('fIgnore').value = (p.ignore || []).join('\n');
+  $('dlgError').textContent = '';
+  updateModeUI();
+  $('dlg').showModal();
+}
+
+$('fMode').addEventListener('change', updateModeUI);
 $('add').addEventListener('click', () => editPair(-1));
 $('dlgCancel').addEventListener('click', () => $('dlg').close());
 
 $('dlgSave').addEventListener('click', async () => {
   const before = editIndex >= 0 ? config.pairs[editIndex] : null;
+  const mode = $('fMode').value;
   const pair = {
     id: before ? before.id : undefined, // el identificador no cambia al editar
     name: $('fName').value.trim(),
     source: $('fSource').value.trim(),
     destination: $('fDest').value.trim(),
-    mode: $('fMode').value,
-    conflict: $('fMode').value === 'twoway' ? $('fConflict').value : undefined,
-    delete: $('fMode').value === 'mirror',
+    mode,
+    conflict: mode === 'twoway' ? $('fConflict').value : undefined,
+    delete: mode === 'mirror',
     paused: $('fPaused').checked,
     ignore: lines($('fIgnore').value),
   };
-  const wasTwoWay = before && before.mode === 'twoway';
-  if (pair.mode === 'twoway' && !wasTwoWay &&
+
+  if (mode === 'twoway' && !(before && modeOf(before) === 'twoway') &&
       !confirm('En modo bidireccional, lo que borres en cualquiera de las dos carpetas se borra también en la otra\n' +
-               '(pasa por la papelera) y, si cambias el mismo archivo en las dos, se conservan las dos versiones.\n\n' +
+               '(pasa por la papelera) y, si cambias el mismo archivo en las dos, se aplica la opción que hayas elegido.\n\n' +
                'Las diferencias que ya existan entre las carpetas se tratarán como cambios en conflicto.\n\n¿Seguro que quieres activarlo?')) return;
-  if (pair.delete && !(before && before.delete)) {
-    if (!confirm('Con esta opción, cuando borres un archivo o una carpeta en el origen,\n' +
-                 'también se borrará en el destino.\n\n¿Seguro que quieres activarla?')) return;
-  }
+  if (mode === 'mirror' && !(before && modeOf(before) === 'mirror') &&
+      !confirm('Con el modo espejo, cuando borres un archivo o una carpeta en el origen,\n' +
+               'también se borrará en el destino.\n\n¿Seguro que quieres activarlo?')) return;
+
   const next = structuredClone(config);
   if (editIndex >= 0) next.pairs[editIndex] = pair; else next.pairs.push(pair);
   try {
@@ -377,6 +462,8 @@ $('dlgSave').addEventListener('click', async () => {
     $('dlgError').textContent = e.message;
   }
 });
+
+// ---------------------------------------------------------------- ajustes generales
 
 $('saveGeneral').addEventListener('click', async () => {
   const next = structuredClone(config);
@@ -405,14 +492,12 @@ $('toggle').addEventListener('click', async () => {
   }
 });
 
-// ---------------------------------------------------------------- papelera
-
 // ---------------------------------------------------------------- conflictos
 
 async function loadConflicts() {
   const all = [];
   for (const p of config.pairs) {
-    if ((p.mode || '') !== 'twoway') continue;
+    if (modeOf(p) !== 'twoway') continue;
     const data = await api('GET', '/api/conflicts?pair=' + encodeURIComponent(p.name));
     for (const c of data.items || []) all.push(Object.assign({ pair: p.name }, c));
   }
@@ -452,12 +537,7 @@ async function resolveConflict(c, choice) {
   }
 }
 
-function fmtSize(n) {
-  if (n < 1024) return n + ' B';
-  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
-  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
-  return (n / 1073741824).toFixed(2) + ' GB';
-}
+// ---------------------------------------------------------------- papelera
 
 function renderTrashPairs() {
   const sel = $('trashPair');
@@ -466,54 +546,111 @@ function renderTrashPairs() {
   config.pairs.forEach((p) => sel.append(el('option', { value: p.name }, p.name)));
   if (config.pairs.some((p) => p.name === current)) sel.value = current;
   $('trashSection').hidden = config.pairs.length === 0;
+  updateTrashSideUI();
+}
+
+function updateTrashSideUI() {
+  const p = config.pairs.find((x) => x.name === $('trashPair').value);
+  const two = !!p && modeOf(p) === 'twoway';
+  $('trashSide').hidden = !two;
+  if (!two) $('trashSide').value = 'dst';
+}
+
+function trashQuery() {
+  return 'pair=' + encodeURIComponent($('trashPair').value) + '&side=' + $('trashSide').value;
+}
+
+function resetTrashView() {
+  trashExpanded = false;
+  $('trashFilter').value = '';
 }
 
 async function loadTrash() {
-  const pair = $('trashPair').value;
+  if (!$('trashPair').value) {
+    trashAll = [];
+    renderTrash();
+    return;
+  }
+  updateTrashSideUI();
+  const data = await api('GET', '/api/trash?' + trashQuery());
+  trashAll = data.items || [];
+  renderTrash();
+}
+
+// Se muestran 3 elementos; con más, hay un botón para verlos todos (en una lista con
+// desplazamiento) y un filtro por nombre debajo.
+function renderTrash() {
   const box = $('trashList');
-  if (!pair) { box.replaceChildren(); return; }
-
-  const data = await api('GET', '/api/trash?pair=' + encodeURIComponent(pair));
-  const items = data.items || [];
   box.replaceChildren();
-  $('trashNone').hidden = items.length > 0;
-  $('trashEmpty').disabled = items.length === 0;
 
-  for (const it of items) {
+  const q = $('trashFilter').value.trim().toLowerCase();
+  const many = trashAll.length > 3;
+  const matches = q ? trashAll.filter((it) => it.path.toLowerCase().includes(q)) : trashAll;
+  const shown = (q || trashExpanded || !many) ? matches : matches.slice(0, 3);
+
+  $('trashCount').textContent = trashAll.length
+    ? '· ' + trashAll.length + (trashAll.length === 1 ? ' elemento' : ' elementos') : '';
+  $('trashNone').hidden = trashAll.length > 0;
+  $('trashEmpty').disabled = trashAll.length === 0;
+  $('trashTools').hidden = !many;
+  $('trashToggle').hidden = !!q;
+  $('trashToggle').textContent = trashExpanded ? 'Mostrar menos' : 'Mostrar todos (' + trashAll.length + ')';
+  box.classList.toggle('scroll', shown.length > 3);
+
+  for (const it of shown) {
     const isVersion = it.kind === 'versiones';
     box.append(el('div', { class: 'pair' },
       el('div', { class: 'pair-head' },
         el('strong', {}, it.path),
         el('span', { class: 'badge ' + (isVersion ? 'warn' : 'error') }, isVersion ? 'Versión anterior' : 'Eliminado'),
         el('span', { class: 'spacer' }),
-        el('button', { class: 'ghost', onclick: () => restoreItem(pair, it) }, 'Restaurar')),
+        el('button', { class: 'ghost', onclick: () => restoreItem(it) }, 'Restaurar')),
       el('div', { class: 'meta' }, new Date(it.deleted).toLocaleString() + ' · ' + fmtSize(it.size))));
+  }
+  if (q && matches.length === 0) {
+    box.append(el('p', { class: 'hint' }, 'Ningún elemento coincide con «' + $('trashFilter').value.trim() + '».'));
   }
 }
 
-async function restoreItem(pair, it) {
+async function restoreItem(it) {
   try {
-    const res = await api('POST', '/api/trash/restore', { pair, id: it.id });
-    toast('Restaurado en el origen como: ' + res.restored_as);
+    const res = await api('POST', '/api/trash/restore', {
+      pair: $('trashPair').value, side: $('trashSide').value, id: it.id,
+    });
+    toast('Restaurado como: ' + res.restored_as);
     await loadTrash();
   } catch (e) {
     toast(e.message);
   }
 }
 
-$('trashPair').addEventListener('change', () => loadTrash().catch((e) => toast(e.message)));
+$('trashPair').addEventListener('change', () => {
+  resetTrashView();
+  loadTrash().catch((e) => toast(e.message));
+});
+$('trashSide').addEventListener('change', () => {
+  resetTrashView();
+  loadTrash().catch((e) => toast(e.message));
+});
+$('trashToggle').addEventListener('click', () => {
+  trashExpanded = !trashExpanded;
+  renderTrash();
+});
+$('trashFilter').addEventListener('input', renderTrash);
 
 $('trashEmpty').addEventListener('click', async () => {
   const pair = $('trashPair').value;
-  if (!pair || !confirm('¿Vaciar la papelera de «' + pair + '»?\nLo que contiene se borrará definitivamente.')) return;
+  if (!pair || !confirm('¿Vaciar esta papelera de «' + pair + '»?\nLo que contiene se borrará definitivamente.')) return;
   try {
-    const res = await api('POST', '/api/trash/empty', { pair });
+    const res = await api('POST', '/api/trash/empty', { pair, side: $('trashSide').value });
     toast('Papelera vaciada (' + res.removed + ' elementos)');
     await loadTrash();
   } catch (e) {
     toast(e.message);
   }
 });
+
+// ---------------------------------------------------------------- arranque
 
 load().then(() => {
   setInterval(() => {

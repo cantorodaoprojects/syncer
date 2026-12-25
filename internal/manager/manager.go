@@ -15,6 +15,7 @@ import (
 	"syncer/internal/config"
 	"syncer/internal/engine"
 	"syncer/internal/state"
+	"syncer/internal/store"
 	"syncer/internal/trash"
 )
 
@@ -472,24 +473,48 @@ func (m *Manager) jobFor(pair string) (engine.Job, error) {
 	return engine.Job{}, fmt.Errorf("no existe la carpeta %q", pair)
 }
 
-// TrashList lista lo que hay en la papelera del destino de un par.
-func (m *Manager) TrashList(ctx context.Context, pair string) ([]trash.Item, error) {
+// trashStores devuelve la papelera que se pide (side «src» o «dst»; vacío = «dst») y el
+// almacén al que se restaura. En bidireccional se restaura en la misma carpeta de la que
+// salió (la siguiente pasada lo sincroniza con la otra); en copiar y espejo el destino es la
+// copia, y lo que se quiere recuperar es el archivo de trabajo, así que se restaura en el origen.
+func trashStores(j engine.Job, side string) (from, to store.Store, err error) {
+	switch side {
+	case "src":
+		return j.SrcStore(), j.SrcStore(), nil
+	case "", "dst":
+		if j.TwoWay() {
+			return j.DstStore(), j.DstStore(), nil
+		}
+		return j.DstStore(), j.SrcStore(), nil
+	}
+	return nil, nil, fmt.Errorf("carpeta de papelera no válida: %q", side)
+}
+
+// TrashList lista lo que hay en la papelera de una de las carpetas de un par.
+func (m *Manager) TrashList(ctx context.Context, pair, side string) ([]trash.Item, error) {
 	j, err := m.jobFor(pair)
 	if err != nil {
 		return nil, err
 	}
-	return trash.List(ctx, j.DstStore())
+	from, _, err := trashStores(j, side)
+	if err != nil {
+		return nil, err
+	}
+	return trash.List(ctx, from)
 }
 
-// TrashRestore devuelve un elemento de la papelera a la carpeta de ORIGEN del
-// par (el destino es la copia; lo que quieres recuperar es tu archivo), y la
-// siguiente sincronización lo copia de vuelta. Devuelve la ruta en la que quedó.
-func (m *Manager) TrashRestore(ctx context.Context, pair, id string) (string, error) {
+// TrashRestore devuelve un elemento de la papelera a su carpeta (ver trashStores).
+// Devuelve la ruta en la que quedó.
+func (m *Manager) TrashRestore(ctx context.Context, pair, side, id string) (string, error) {
 	j, err := m.jobFor(pair)
 	if err != nil {
 		return "", err
 	}
-	items, err := trash.List(ctx, j.DstStore())
+	from, to, err := trashStores(j, side)
+	if err != nil {
+		return "", err
+	}
+	items, err := trash.List(ctx, from)
 	if err != nil {
 		return "", err
 	}
@@ -497,7 +522,7 @@ func (m *Manager) TrashRestore(ctx context.Context, pair, id string) (string, er
 		if it.ID != id {
 			continue
 		}
-		restored, err := trash.Restore(ctx, j.DstStore(), j.SrcStore(), it)
+		restored, err := trash.Restore(ctx, from, to, it)
 		if err != nil {
 			return "", err
 		}
@@ -507,13 +532,17 @@ func (m *Manager) TrashRestore(ctx context.Context, pair, id string) (string, er
 	return "", fmt.Errorf("ese elemento ya no está en la papelera")
 }
 
-// TrashEmpty vacía la papelera del destino de un par y devuelve cuántas entradas había.
-func (m *Manager) TrashEmpty(ctx context.Context, pair string) (int, error) {
+// TrashEmpty vacía la papelera de una de las carpetas y devuelve cuántas entradas había.
+func (m *Manager) TrashEmpty(ctx context.Context, pair, side string) (int, error) {
 	j, err := m.jobFor(pair)
 	if err != nil {
 		return 0, err
 	}
-	n, err := trash.Clear(ctx, j.DstStore())
+	from, _, err := trashStores(j, side)
+	if err != nil {
+		return 0, err
+	}
+	n, err := trash.Clear(ctx, from)
 	if err == nil {
 		m.logf("[%s] Papelera vaciada (%d entradas)", j.Name, n)
 	}
