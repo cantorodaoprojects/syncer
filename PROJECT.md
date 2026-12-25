@@ -1,7 +1,7 @@
 # Syncer — documento de trabajo
 
 > Contexto del proyecto: se pega al empezar una conversación nueva con Claude. Se actualiza al terminar cada paso.
-> Última actualización: conflictos pendientes y su resolución (versión 2).
+> Última actualización: pulido de la interfaz (versión 2).
 
 ## Objetivo
 
@@ -108,8 +108,9 @@ Para Windows y Linux. Sin herramientas externas más allá de librerías de Go.
       recrea una carpeta que desaparece. Modo y política de conflictos por par (`mode`, `conflict` en `config.json`).
 - [x] **Conflictos** (`feat/conflictos`): los conflictos pendientes se guardan en SQLite (migración 2), la interfaz los lista y
       permite quedarse con el origen, con el destino o con las dos; los archivos vacíos ya no pasan por la papelera.
-- [ ] **Pulido de la interfaz** (`fix/interfaz-pulido`): papelera plegable (con búsqueda si hay más de 3), pausa/inhabilitar por
-      carpeta, selector de modo con iconos y leyenda, ajustes generales en dos columnas, papelera de las dos carpetas en bidireccional.
+- [x] **Pulido de la interfaz** (`fix/interfaz-pulido`): ajustes generales arriba y en dos columnas; selector de modo con iconos
+      (📋 Copiar, 🪞 Espejo, ⇄ Bidireccional) y leyenda en un «?»; pausa/reanudar por carpeta; papelera con 3 elementos visibles,
+      «Mostrar todos» con desplazamiento y filtro por nombre; en bidireccional, papelera de las dos carpetas (se restaura en la misma).
 - Ideas para la versión 3: **perfiles** de configuración (ver README).
 - [ ] Almacén WebDAV con sondeo periódico y transferencias en paralelo.
 - [ ] Interfaz: conflictos pendientes, restaurar de la papelera, botón «Examinar».

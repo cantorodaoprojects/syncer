@@ -126,3 +126,66 @@ func TestTrashUnknownPairAndAuth(t *testing.T) {
 		t.Errorf("campo desconocido: código %d, quería 400", code)
 	}
 }
+
+func TestTrashSidesInTwoWayPairs(t *testing.T) {
+	base := t.TempDir()
+	src, dst := filepath.Join(base, "src"), filepath.Join(base, "dst")
+	for _, d := range []string{src, dst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Default()
+	cfg.Pairs = []config.Pair{{Name: "p", Source: src, Destination: dst, Mode: config.ModeTwoWay, Paused: true}}
+	path := filepath.Join(base, "config.json")
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manager.New(path, noLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer((&Server{m: m, token: testToken}).Handler())
+	t.Cleanup(ts.Close)
+
+	leaveInTrash(t, src, "a.txt", "en el origen")
+	leaveInTrash(t, dst, "b.txt", "en el destino")
+
+	list := func(side string) []trash.Item {
+		code, body := do(t, ts, "GET", "/api/trash?pair=p&side="+side, testToken, nil)
+		if code != http.StatusOK {
+			t.Fatalf("GET /api/trash (%q): %d %s", side, code, body)
+		}
+		var resp struct {
+			Items []trash.Item `json:"items"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Items
+	}
+
+	if items := list(""); len(items) != 1 || items[0].Path != "b.txt" {
+		t.Errorf("por defecto debería verse la papelera del destino: %+v", items)
+	}
+	srcItems := list("src")
+	if len(srcItems) != 1 || srcItems[0].Path != "a.txt" {
+		t.Fatalf("la papelera del origen: %+v", srcItems)
+	}
+
+	// En bidireccional se restaura en la misma carpeta de la que salió.
+	code, body := do(t, ts, "POST", "/api/trash/restore", testToken, map[string]string{"pair": "p", "side": "src", "id": srcItems[0].ID})
+	if code != http.StatusOK {
+		t.Fatalf("restore: %d %s", code, body)
+	}
+	if got, err := os.ReadFile(filepath.Join(src, "a.txt")); err != nil || string(got) != "en el origen" {
+		t.Errorf("a.txt debería volver al origen: %q, %v", got, err)
+	}
+	if items := list("src"); len(items) != 0 {
+		t.Errorf("la papelera del origen debería quedar vacía: %+v", items)
+	}
+
+	if code, _ := do(t, ts, "GET", "/api/trash?pair=p&side=raro", testToken, nil); code != http.StatusBadRequest {
+		t.Errorf("lado desconocido: código %d, quería 400", code)
+	}
+}
